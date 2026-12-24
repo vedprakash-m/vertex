@@ -94,7 +94,7 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="PS-1: report_deck risk rows reuse supplied reality, loading ProgramReality only when it is absent (decision and assumption rows use the same pattern)",
         path="src/commands/report_deck.py",
-        line=242,
+        line=252,
         must_contain="resolved_reality = reality or ProgramReality.load",
     ),
     Citation(
@@ -154,7 +154,7 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="PS-6: digest.j2 deprecation shim with 2026-12-31 sunset",
         path="src/core/html_renderer.py",
-        line=242,
+        line=273,
         must_contain="digest.j2",
     ),
     Citation(
@@ -166,7 +166,7 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="Track B (closed 2026-07-08): render_stage.py's former 7th risk-read call site now reuses ctx.risks, falling back to _load_current_risks only for isolated-stage execution",
         path="src/core/stages/render_stage.py",
-        line=742,
+        line=749,
         must_contain="_load_current_risks",
     ),
     Citation(

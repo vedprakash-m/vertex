@@ -461,12 +461,65 @@ def detect_milestone_completion_history(
     return tuple(completion_dates)
 
 
+def detect_recorded_milestone_completion_history(
+    milestone: Milestone, archive_history: tuple[dict[str, Any], ...],
+) -> tuple[date, ...]:
+    return tuple(
+        value for entry in archive_history
+        if (raw := _extract_milestone_completion_date(entry, milestone.id)) is not None
+        if _archive_recorded_milestone_completion(entry, milestone.id, value := date.fromisoformat(raw))
+    )
+
+
+def _archive_recorded_milestone_completion(entry: dict[str, Any], milestone_id: str, completion_date: date) -> bool:
+    assessments = entry.get("milestones")
+    if not isinstance(assessments, list):
+        assessments = [entry]
+    assessment = next((row for row in assessments if isinstance(row, dict)
+                       and row.get("milestone_id", row.get("id")) == milestone_id), {})
+    linked = assessment.get("linked_work_item_ids")
+    snapshot = entry.get("trajectory")
+    if not isinstance(linked, list) or not linked or not isinstance(snapshot, dict):
+        return False
+    points = {row.get("work_item_id"): row.get("points", ()) for row in snapshot.get("items", ()) if isinstance(row, dict)}
+    closed: list[date] = []
+    for item_id in linked:
+        dates = tuple(date.fromisoformat(point["date"]) for point in points.get(item_id, ())
+                      if isinstance(point, dict) and isinstance(point.get("date"), str) and _is_closed_state(str(point.get("state", ""))))
+        if not dates or min(dates) > completion_date:
+            return False
+        closed.extend(dates)
+    return completion_date in closed
+
+
+def recorded_milestone_completion_dates(
+    milestone: Milestone, trajectories: dict[int, tuple[TrajectoryPoint, ...]],
+    *, program_id: str | None = None, programs_root: Path | None = None,
+) -> set[str]:
+    closure_dates = {
+        item_id: {point.date for point in trajectories.get(item_id, ()) if _is_closed_state(point.state)}
+        for item_id in milestone.linked_work_item_ids
+    }
+    recorded: set[str] = set()
+    if closure_dates and all(closure_dates.values()):
+        for candidate in set().union(*closure_dates.values()):
+            if all(any(value <= candidate for value in dates) for dates in closure_dates.values()):
+                recorded.add(candidate.isoformat())
+    if program_id is not None and programs_root is not None:
+        archive = programs_root / program_id / "archive"
+        if archive.exists():
+            recorded.update(value.isoformat() for value in detect_recorded_milestone_completion_history(
+                milestone, _load_confirmed_milestone_archive_history(archive)))
+    return recorded
+
+
 def load_milestone_completion_date_history_map(
     program_id: str,
     milestones: tuple[Milestone, ...],
     *,
     current_completion_dates: dict[str, date | None] | None = None,
     programs_root: Path = PROGRAMS_ROOT,
+    recorded_only: bool = False,
 ) -> dict[str, tuple[str, ...]]:
     archive_root = programs_root / program_id / "archive"
     if not archive_root.exists():
@@ -479,7 +532,8 @@ def load_milestone_completion_date_history_map(
     resolved_current_dates = current_completion_dates or {}
     history_by_milestone: dict[str, tuple[str, ...]] = {}
     for milestone in milestones:
-        history = list(detect_milestone_completion_history(milestone, archive_history))
+        history = list((detect_recorded_milestone_completion_history if recorded_only else detect_milestone_completion_history)(
+            milestone, archive_history))
         current_completion_date = resolved_current_dates.get(milestone.id)
         if current_completion_date is not None and (not history or history[-1] != current_completion_date):
             history.append(current_completion_date)
@@ -537,6 +591,15 @@ def resolve_milestone_completion_date(
 ) -> date | None:
     completion_date, _ = _resolve_milestone_completion_outcome(milestone, items, trajectories, as_of)
     return completion_date
+
+
+def resolve_milestone_completion_provenance(
+    milestone: Milestone,
+    items: tuple[WorkItem, ...],
+    trajectories: dict[int, tuple[TrajectoryPoint, ...]],
+    as_of: datetime,
+) -> tuple[date | None, bool]:
+    return _resolve_milestone_completion_outcome(milestone, items, trajectories, as_of)
 
 
 def _parse_milestone(program_id: str, raw_milestone: dict[str, Any]) -> Milestone:
@@ -814,7 +877,8 @@ def _load_confirmed_milestone_archive_history(archive_root: Path) -> tuple[dict[
             milestone_assessments = metadata.get("milestone_assessments")
             if not isinstance(milestone_assessments, list):
                 continue
-            manifest_history.append((generated_at, {"milestones": milestone_assessments}))
+            manifest_history.append((generated_at, {"milestones": milestone_assessments,
+                "trajectory": metadata.get("milestone_trajectory_snapshot")}))
     manifest_history.sort(key=lambda entry: entry[0])
     return tuple(payload for _, payload in manifest_history)
 

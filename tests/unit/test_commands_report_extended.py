@@ -371,8 +371,10 @@ def test_generate_report_draft_hides_removed_section_even_when_narrative_exists(
 
 
 def test_generate_report_draft_carries_forward_prior_section_without_current_counterpart(repo_root: Path, tmp_path: Path) -> None:
+    from tests.unit.test_narrative_seeding import _opt_in
     programs_root = tmp_path / "programs"
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
+    _opt_in(reports_root)
     _set_v2_edition_layout_mode(programs_root / "acme" / "editions", edition_id=EDITION_NAME, layout_mode="dashboard")
     prior_as_of = datetime(2026, 5, 1, 18, 0, tzinfo=timezone.utc)
     section_id = "example-release-readiness-deployment-velocity"
@@ -541,6 +543,7 @@ def test_generate_report_draft_hides_unapproved_section_roster_additions_during_
     contract_payload = json.loads((programs_root / "acme" / "publications" / EDITION_NAME / "issue_002" / "issue_002.continuation_contract.json").read_text(encoding="utf-8"))
 
     assert inherited_section_id in artifacts.report.workstream_blurbs
+    assert artifacts.report.workstream_blurbs[inherited_section_id] == ""
     assert added_section_id not in artifacts.report.workstream_blurbs
     assert all(section.section_id != f"ws:{added_section_id}" for section in artifacts.report.review_status.sections)
     assert added_section_id in contract_payload["section_roster"]["added_sections"]
@@ -2201,8 +2204,12 @@ def test_generate_report_draft_renders_v2_lt_deck_markdown(repo_root: Path, tmp_
                     {
                         "milestone_id": "m4-pilot-rollout-validation",
                         "completion_date": "2026-05-16",
+                        "linked_work_item_ids": [900003],
                     }
-                ]
+                ],
+                "milestone_trajectory_snapshot": {"items": [{"work_item_id": 900003, "points": [
+                    {"date": "2026-05-16", "state": "Resolved"},
+                ]}]},
             },
         ),
         archive_root=archive_root,
@@ -2350,11 +2357,11 @@ def test_generate_report_draft_renders_v2_lt_deck_markdown(repo_root: Path, tmp_
     assert "Constraint: Do not widen partner pilot scope before Network signoff." in artifacts.markdown_body
     assert "## Milestones" in artifacts.markdown_body
     assert "\n---\n\n## Milestones" in artifacts.markdown_body
-    assert "M3 - Code Complete — at risk" in artifacts.markdown_body
+    assert "M3 - Code Complete: at risk" in artifacts.markdown_body
     assert "tracking 2026-05-28 (10 days late vs target)" in artifacts.markdown_body
     assert "target history 2026-05-12 -> 2026-05-18" in artifacts.markdown_body
-    assert "M4 - Pilot Rollout Validation — completed" in artifacts.markdown_body
-    assert "completed 2026-05-18 (1 day late vs target)" in artifacts.markdown_body
+    assert "M4 - Pilot Rollout Validation: completed" in artifacts.markdown_body
+    assert "Observed completion: 2026-05-18" in artifacts.markdown_body
     assert "completion history 2026-05-16 -> 2026-05-18" in artifacts.markdown_body
     assert "## Top Risks" in artifacts.markdown_body
     assert "## Dependency Proposals" in artifacts.markdown_body

@@ -125,6 +125,7 @@ def test_next_issue_narrative_templates_uses_continuity_prefix() -> None:
         report,
         bundle=SimpleNamespace(),
         is_continuity_layout_fn=lambda _bundle: True,
+        carry_forward_prose=True,
     )
 
     assert templates == {

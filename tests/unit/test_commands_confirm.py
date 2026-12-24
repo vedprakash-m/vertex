@@ -938,7 +938,8 @@ def test_confirm_issue_archives_outputs_and_resets_active_state(
 
     assert active_overrides is not None and active_overrides.issue_number == 2
     assert active_overrides.top_3_now == ()
-    assert active_narratives["exec_summary.md"] == "Confirmed executive summary.\n"
+    edition = yaml.safe_load((programs_root / "acme" / "editions" / f"{EDITION_NAME}.yaml").read_text(encoding="utf-8"))
+    assert active_narratives["exec_summary.md"] == ("Confirmed executive summary.\n" if edition.get("carry_forward_prose", False) else "\n")
     assert active_review_status is not None and active_review_status.issue_number == 2
     assert all(section.state.value == "pending" for section in active_review_status.sections)
     assert selected_roots == {

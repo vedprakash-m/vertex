@@ -7,9 +7,10 @@
       {% set badge_state = namespace(has_unconfirmed_sources=false) %}
       {% for row in milestone_rows %}
       {% if row.evidence_truth_level == "raw_observed" %}{% set badge_state.has_unconfirmed_sources = true %}{% endif %}
-      <p style="margin:0 0 {% if loop.last %}0{% else %}8px{% endif %} 0; font-size:13px; line-height:1.55; color:#111827;">{{ row.name }} | {{ row.status }}{{ truth_badge(row.evidence_truth_level) }}{{ disputed_badge(row.evidence_disputed) }} | target {{ row.target_date_label }}<br>{{ row.detail }}{% if row.source_document_key %}<br><span style="font-size:11px; color:#6B7280;">Source: {{ row.source_document_key }}{% if row.approval_event_id %} | approval {{ row.approval_event_id }}{% endif %}</span>{% endif %}</p>
+      <p style="margin:0 0 {% if loop.last %}0{% else %}8px{% endif %} 0; font-size:13px; line-height:1.55; color:#111827;">{{ (row.sentence or (row.name ~ ': ' ~ (row.status | replace('unknown', 'status not known')) ~ '; target ' ~ row.target_date_label ~ '; owner ' ~ row.owner_name ~ '.')) | e }}{{ truth_badge(row.evidence_truth_level) }}{{ disputed_badge(row.evidence_disputed) }}{% if row.observed_completion_date %}<br>Observed completion: {{ row.observed_completion_date | e }}.{% elif row.completion_note | default(none) %}<br>{{ row.completion_note | e }}{% endif %}{% if row.source_document_key %}<br><span style="font-size:11px; color:#6B7280;">Source: {{ row.source_document_key | e }}{% if row.approval_event_id %} | approval {{ row.approval_event_id | e }}{% endif %}</span>{% endif %}</p>
       {% endfor %}
-      {{ unconfirmed_sources_footer(badge_state.has_unconfirmed_sources) }}
+      {% set footer = unconfirmed_sources_footer(badge_state.has_unconfirmed_sources) %}
+      {% if footer %}{{ footer }}{% endif %}
     </td>
   </tr>
 </table>

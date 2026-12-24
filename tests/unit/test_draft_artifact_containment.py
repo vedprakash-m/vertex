@@ -96,7 +96,9 @@ def test_expected_read_errors_are_typed_but_unexpected_errors_propagate(
 def test_corrupt_history_stops_resolution_before_reseed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "programs"
     _draft(root, b"{")
-    monkeypatch.setattr(resolution_stage, "load_bundle", Mock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(resolution_stage, "load_bundle", Mock(return_value=SimpleNamespace(
+        config=SimpleNamespace(edition=SimpleNamespace(type="detailed", carry_forward_prose=False)),
+    )))
     monkeypatch.setattr(resolution_stage, "find_edition_yaml", Mock(return_value=None))
     monkeypatch.setattr(resolution_stage, "read_archive_index", Mock(return_value=ArchiveIndex("fixture", ())))
     later = {name: Mock() for name in [

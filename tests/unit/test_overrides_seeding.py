@@ -12,6 +12,7 @@ from src.core.snapshot_store import get_archive_root
 from src.core.stages.resolution_stage import ResolutionStage
 from src.core.trusted_baseline_store import advance_trusted_baseline
 from tests.support.report_test_setup import disable_kusto_in_report_copy, stage_v2_report_workspace
+from tests.unit.test_narrative_seeding import _opt_in
 
 
 EDITION_NAME = "acme_weekly"
@@ -27,7 +28,7 @@ def test_explicit_override_seeding_uses_selected_storage(tmp_path) -> None:
     store.save_overrides("fixture_weekly", source, reports, programs_root=root)
     state = store.seed_overrides_from_prior(
         "fixture_weekly", target_issue_number=2, source_issue_number=1, reports_root=reports,
-        archive_root=tmp_path / "archive", programs_root=root,
+        archive_root=tmp_path / "archive", programs_root=root, carry_forward_prose=True,
     )
     assert state.seeded
     assert "selected" in store.load_overrides("fixture_weekly", reports, issue_number=2, programs_root=root).edition_intro
@@ -62,6 +63,7 @@ def test_omitted_override_seeding_keeps_legacy_overlay_root(tmp_path, monkeypatc
 
 def test_resolution_stage_seeds_overrides_from_trusted_prior_issue(repo_root, tmp_path) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    _opt_in(reports_root)
     archive_root = tmp_path / "archive"
     disable_kusto_in_report_copy(reports_root)
 
@@ -147,6 +149,7 @@ def test_resolution_stage_seeds_overrides_from_trusted_prior_issue(repo_root, tm
 
 def test_resolution_stage_reseed_replaces_seed_like_overrides(repo_root, tmp_path) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    _opt_in(reports_root)
     archive_root = tmp_path / "archive"
     disable_kusto_in_report_copy(reports_root)
 
@@ -211,6 +214,7 @@ def test_resolution_stage_reseed_replaces_seed_like_overrides(repo_root, tmp_pat
 
 def test_resolution_stage_prefers_program_local_over_archived_overrides_for_seed_source(repo_root, tmp_path) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    _opt_in(reports_root)
     archive_root = tmp_path / "archive"
     disable_kusto_in_report_copy(reports_root)
 
@@ -302,6 +306,7 @@ def test_resolution_stage_archive_fallback_for_non_weekly_editions(repo_root, tm
         tmp_path,
         edition_names=("acme_weekly", "example_quarterly"),
     )
+    _opt_in(reports_root, "example_quarterly")
     archive_root = tmp_path / "archive"
     disable_kusto_in_report_copy(reports_root)
 

@@ -8,6 +8,8 @@ import typer
 
 from src.core.archive_store import update_archive_issue_metadata
 from src.core.config_loader import REPORTS_ROOT
+from src.core.edition_resolver import resolve_edition
+from src.core.workspace_paths import PROGRAMS_ROOT
 from src.core.narrative_store import PublishedBaselineSyncResult, sync_published_baseline_to_target
 from src.core.published_narrative_store import PreparedPublishedNarratives, load_published_narratives, prepare_published_narratives, write_published_narratives
 from src.core.snapshot_store import ARCHIVE_ROOT
@@ -46,6 +48,7 @@ def published_baseline_command(
         write=write,
         reports_root=REPORTS_ROOT,
         archive_root=ARCHIVE_ROOT,
+        programs_root=PROGRAMS_ROOT,
     )
 
     typer.echo(f"Published baseline import for {edition} issue {issue:03d}")
@@ -71,6 +74,8 @@ def published_baseline_command(
             typer.echo(f"- applied: {filename}")
         for filename in result.apply_result.skipped_files:
             typer.echo(f"- skipped: {filename}")
+    elif target_issue is not None:
+        typer.echo("No target baseline sync; the edition must opt in to carry_forward_prose.")
 
     raise typer.Exit(code=0)
 
@@ -84,7 +89,9 @@ def run_published_baseline_import(
     write: bool,
     reports_root: Path,
     archive_root: Path,
+    programs_root: Path = PROGRAMS_ROOT,
 ) -> PublishedBaselineResult:
+    resolved = resolve_edition(edition_name, programs_root=programs_root)
     prepared = prepare_published_narratives(
         edition_name,
         issue_number,
@@ -104,13 +111,14 @@ def run_published_baseline_import(
         )
 
     apply_result = None
-    if target_issue_number is not None:
+    if target_issue_number is not None and resolved is not None and resolved.edition.carry_forward_prose:
         sync_result = sync_published_baseline_to_target(
             edition_name,
             target_issue_number=target_issue_number,
             source_issue_number=issue_number,
             reports_root=reports_root,
             archive_root=archive_root,
+            programs_root=programs_root if resolved is not None else None,
             write=write,
             published_narratives={file.filename: file.content for file in prepared.files},
             published_source_hashes={file.filename: file.source_hash for file in prepared.files},

@@ -2668,6 +2668,8 @@ def _iter_detail_sections(
     scorecards: tuple[ScorecardData, ...],
     scorecard_packets: dict[str, dict[str, ScorecardEvidencePacket]],
     overrides_document: OverridesDocument,
+    programs_root: Path = PROGRAMS_ROOT,
+    include_hidden: bool = False,
 ) -> tuple[tuple[str, str, DimensionRisk, ScorecardEvidencePacket, tuple[WorkItem, ...]], ...]:
     return _iter_detail_sections_impl(
         bundle=bundle,
@@ -2679,6 +2681,8 @@ def _iter_detail_sections(
         ado_query_base_url=_ado_saved_query_base_url(bundle),
         slice_contracts=_slice_contract_map(bundle),
         dimension_sort_rank=_dimension_sort_rank,
+        programs_root=programs_root,
+        include_hidden=include_hidden,
     )
 
 
@@ -2747,30 +2751,38 @@ def _build_workstream_data(
     resolved_edition_type = edition_type or EditionType.from_string(bundle.config.edition.type)
     resolved_eta_forecasts = eta_forecasts or {}
     resolved_source_footnotes = source_footnotes or {}
+    review_lookup = {section.section_id: section.state for section in review_status.sections}
+
+    def build_detail(sections):
+        return _build_detail_workstream_data(
+            issue_number=issue_number, detail_sections=sections, workstream_blurbs=workstream_blurbs,
+            dependency_cascades=dependency_cascades, review_lookup=review_lookup, evidence_by_item=evidence_by_item,
+            build_workstream_citations=lambda workstream_items, evidence: _build_workstream_citations(
+                workstream_items, evidence, ado_base_url=_ado_item_base_url(bundle)),
+            workstream_significant_findings=_workstream_significant_findings,
+            cascade_messages_for_section=_cascade_messages_for_section,
+            continuity_packet_eta_label=_continuity_packet_eta_label, eta_forecasts=resolved_eta_forecasts,
+            source_footnotes=resolved_source_footnotes, programs_root=programs_root,
+        )
+
     if _is_continuity_layout(bundle):
+        detail_sections = _iter_detail_sections(
+            bundle=bundle, items=items, scorecards=scorecards, scorecard_packets=scorecard_packets,
+            overrides_document=overrides_document, programs_root=programs_root, include_hidden=True,
+        )
+        chapter_rows = _build_continuity_workstream_data(
+            issue_number=issue_number, bundle=bundle, edition_type=resolved_edition_type, scorecards=scorecards,
+            scorecard_packets=scorecard_packets, overrides_document=overrides_document, workstream_blurbs=workstream_blurbs,
+            dependency_cascades=dependency_cascades, review_status=review_status, evidence_by_item=evidence_by_item,
+            item_urls=item_urls, items=items, eta_forecasts=resolved_eta_forecasts, source_footnotes=resolved_source_footnotes,
+        )
         return _attach_kpi_tiles_to_workstreams(
-            _build_continuity_workstream_data(
-                issue_number=issue_number,
-                bundle=bundle,
-                edition_type=resolved_edition_type,
-                scorecards=scorecards,
-                scorecard_packets=scorecard_packets,
-                overrides_document=overrides_document,
-                workstream_blurbs=workstream_blurbs,
-                dependency_cascades=dependency_cascades,
-                review_status=review_status,
-                evidence_by_item=evidence_by_item,
-                item_urls=item_urls,
-                items=items,
-                eta_forecasts=resolved_eta_forecasts,
-                source_footnotes=resolved_source_footnotes,
-            ),
+            _attach_chapter_next_steps(bundle, resolved_edition_type, chapter_rows, build_detail(detail_sections)),
             approved_signals=approved_signals,
             workstreams=workstreams,
             program_id=program_id,
             programs_root=programs_root,
         )
-    review_lookup = {section.section_id: section.state for section in review_status.sections}
     if bundle.chapter_contract is not None:
         chapter_surface_chapters = tuple(
             chapter
@@ -2813,6 +2825,14 @@ def _build_workstream_data(
                 )
                 for workstream in chapter_workstreams
             )
+            all_detail_sections = _iter_detail_sections(
+                bundle=bundle, items=items, scorecards=scorecards, scorecard_packets=scorecard_packets,
+                overrides_document=overrides_document, programs_root=programs_root, include_hidden=True,
+            )
+            all_detail_rows = build_detail(all_detail_sections)
+            hybrid_workstreams = _attach_chapter_next_steps(
+                bundle, resolved_edition_type, hybrid_workstreams, all_detail_rows,
+            )
             if resolved_edition_type == EditionType.DETAILED:
                 configured_queries = load_kpi_queries(program_id, programs_root=programs_root) if program_id is not None else ()
                 existing_chapter_ids = {workstream.section_id for workstream in hybrid_workstreams}
@@ -2850,34 +2870,13 @@ def _build_workstream_data(
                 }
                 detail_sections = tuple(
                     section
-                    for section in _iter_detail_sections(
-                        bundle=bundle,
-                        items=items,
-                        scorecards=scorecards,
-                        scorecard_packets=scorecard_packets,
-                        overrides_document=overrides_document,
-                    )
+                    for section in all_detail_sections
                     if canonical_dimension_binding_id(section[0], section[2].name) not in chapter_dimension_ids
+                    and (section[0], section[2].name) not in _hidden_detail_dimensions(overrides_document)
                 )
                 if detail_sections:
-                    hybrid_workstreams = hybrid_workstreams + _build_detail_workstream_data(
-                        issue_number=issue_number,
-                        detail_sections=detail_sections,
-                        workstream_blurbs=workstream_blurbs,
-                        dependency_cascades=dependency_cascades,
-                        review_lookup=review_lookup,
-                        evidence_by_item=evidence_by_item,
-                        build_workstream_citations=lambda workstream_items, evidence: _build_workstream_citations(
-                            workstream_items,
-                            evidence,
-                            ado_base_url=_ado_item_base_url(bundle),
-                        ),
-                        workstream_significant_findings=_workstream_significant_findings,
-                        cascade_messages_for_section=_cascade_messages_for_section,
-                        continuity_packet_eta_label=_continuity_packet_eta_label,
-                        eta_forecasts=resolved_eta_forecasts,
-                        source_footnotes=resolved_source_footnotes,
-                    )
+                    detail_ids = {section[1] for section in detail_sections}
+                    hybrid_workstreams = hybrid_workstreams + tuple(row for row in all_detail_rows if row.section_id in detail_ids)
             return _attach_kpi_tiles_to_workstreams(
                 hybrid_workstreams,
                 approved_signals=approved_signals,
@@ -2892,31 +2891,52 @@ def _build_workstream_data(
         scorecards=scorecards,
         scorecard_packets=scorecard_packets,
         overrides_document=overrides_document,
+        programs_root=programs_root,
     )
     return _attach_kpi_tiles_to_workstreams(
-        _build_detail_workstream_data(
-            issue_number=issue_number,
-            detail_sections=detail_sections,
-            workstream_blurbs=workstream_blurbs,
-            dependency_cascades=dependency_cascades,
-            review_lookup=review_lookup,
-            evidence_by_item=evidence_by_item,
-            build_workstream_citations=lambda workstream_items, evidence: _build_workstream_citations(
-                workstream_items,
-                evidence,
-                ado_base_url=_ado_item_base_url(bundle),
-            ),
-            workstream_significant_findings=_workstream_significant_findings,
-            cascade_messages_for_section=_cascade_messages_for_section,
-            continuity_packet_eta_label=_continuity_packet_eta_label,
-            eta_forecasts=resolved_eta_forecasts,
-            source_footnotes=resolved_source_footnotes,
-        ),
+        build_detail(detail_sections),
         approved_signals=approved_signals,
         workstreams=workstreams,
         program_id=program_id,
         programs_root=programs_root,
     )
+
+
+def _attach_chapter_next_steps(bundle, edition_type, chapter_rows, detail_rows):
+    if bundle.chapter_contract is None:
+        return chapter_rows
+    chapters = {chapter.id: chapter for chapter in bundle.chapter_contract.chapters_for(edition_type.value)}
+    detail = {row.section_id: row for row in detail_rows}
+    result = []
+    for row in chapter_rows:
+        chapter = chapters.get(row.section_id)
+        if chapter is None:
+            result.append(row)
+            continue
+        steps = []
+        notes = []
+        dimension_steps = {}
+        dimension_notes = {}
+        named = len(chapter.dimensions) > 1
+        for dimension_id in chapter.dimensions:
+            binding = bundle.chapter_contract.resolve_dimension(dimension_id)
+            if binding is None:
+                continue
+            dimension = detail.get(_detail_section_id(*binding))
+            if dimension is not None and dimension.risk == RiskLevel.HIGH and dimension.next_step:
+                steps.append((dimension.title, dimension.next_step))
+                dimension_steps[binding] = dimension.next_step
+                if dimension.note:
+                    dimension_notes[binding] = dimension.note
+                    notes.append((dimension.title, dimension.note))
+        if not steps:
+            result.append(row)
+            continue
+        text = "\n".join(f"{title}: {step}" for title, step in steps)
+        note = "; ".join(f"{title}: {value}" for title, value in notes) if named and notes else next(iter(dimension_notes.values()), None)
+        result.append(replace(row, next_step=text, note=note if named else note or getattr(row, "note", None),
+                              dimension_steps=dimension_steps, dimension_notes=dimension_notes))
+    return tuple(result)
 
 
 def _attach_kpi_tiles_to_workstreams(

@@ -50,6 +50,12 @@ def _is_example_edition_id(edition_id: str) -> bool:
     return edition_id.startswith("example_")
 
 
+def _parse_carry_forward_prose(value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise ConfigError("carry_forward_prose must be a boolean")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class EditionSettings:
     name: str
@@ -59,6 +65,7 @@ class EditionSettings:
     send_day: str | None
     send_time_local: str | None
     timezone: str | None
+    carry_forward_prose: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1531,6 +1538,7 @@ def _parse_report_config(raw_config: dict[str, Any]) -> ReportConfig:
             send_day=edition.get("send_day"),
             send_time_local=edition.get("send_time_local"),
             timezone=edition.get("timezone"),
+            carry_forward_prose=_parse_carry_forward_prose(edition.get("carry_forward_prose", False)),
         ),
         author=AuthorSettings(
             display_name=author.get("display_name", ""),

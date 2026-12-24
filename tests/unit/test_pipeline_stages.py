@@ -267,7 +267,6 @@ def test_narrative_stage_selected_artifacts_and_legacy_omission(
     from src.core.stages import narrative_stage
     from src.core.overrides_store import OverridesDocument
     from tests.unit.test_narrative_store import _selected_artifact_root
-
     root = _selected_artifact_root(tmp_path)
     reports, archive = tmp_path / "elsewhere" / "reports", tmp_path / "archive"
     selected = root if program_backed else None
@@ -303,7 +302,7 @@ def test_narrative_stage_selected_artifacts_and_legacy_omission(
         edition_name="fixture_weekly", reports_root=reports, archive_root=archive, programs_root=root,
         resolved_v2=SimpleNamespace() if program_backed else None,
         bundle=SimpleNamespace(
-            chapter_contract=None, slice_contracts=None, config=SimpleNamespace(layout_mode="default"),
+            chapter_contract=None, slice_contracts=None, config=SimpleNamespace(layout_mode="default", edition=SimpleNamespace(carry_forward_prose=True)),
             program_context=SimpleNamespace(workstreams=(SimpleNamespace(name="Delivery"),)),
         ), resolved_issue_number=3, trusted_baseline_issue_number=2, no_seed=seed_mode == "no_seed",
         resolved_edition_type=EditionType.DETAILED,
@@ -337,9 +336,11 @@ def test_resolution_stage_reseed_forwards_artifact_context(
     from src.core.narrative_store import write_narrative_section, get_narratives_dir
 
     reports = _stage_pipeline_workspace(tmp_path)
+    from tests.unit.test_narrative_seeding import _opt_in
+    _opt_in(reports)
     root, archive = tmp_path / "programs", tmp_path / "archive"
     selected = root if program_backed else None
-    write_narrative_section(EDITION_NAME, 2, "exec_summary", "discard", reports, programs_root=selected)
+    write_narrative_section(EDITION_NAME, 2, "exec_summary", "<!-- SCAFFOLD -->\n\n[Your narrative here]", reports, programs_root=selected)
     save_overrides(EDITION_NAME, OverridesDocument(issue_number=1, top_3_now=(), scorecards=(), edition_intro="prior"), reports)
     save_overrides(EDITION_NAME, OverridesDocument(issue_number=2, top_3_now=(), scorecards=()), reports)
     narrative_delete = Mock(wraps=resolution_stage.delete_narratives_dir)

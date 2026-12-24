@@ -1171,6 +1171,7 @@ def _build_reviewer_context(
                 reviewer=_resolved_reviewer(workstream_section, assigned_reviewers),
                 note=workstream_section.note,
                 delta_rows=workstream_delta_rows,
+                item_rows=_build_workstream_item_rows(workstream.items, item_urls),
                 evidence_rows=_build_workstream_evidence_rows(
                     workstream_items=workstream.items,
                     delta_rows=workstream_delta_rows,
@@ -2075,6 +2076,9 @@ def _format_milestone_row_detail(
         parts.append(target_history_summary.title())
     if completion_history_summary:
         parts.append(completion_history_summary.title())
+    blocked = len(assessment.blocked_criteria)
+    blocked_label = "no blocked signals" if not blocked else f"{blocked} blocked signal{'s' if blocked != 1 else ''}"
+    parts.append(f"{blocked_label}; {round(assessment.slip_probability * 100)}% slip probability; {assessment.confidence.value} confidence")
     return " | ".join(parts)
 
 
@@ -2489,6 +2493,20 @@ def _build_workstream_evidence_rows(
             )
         )
     return tuple(rows)
+
+
+def _build_workstream_item_rows(
+    items: tuple[WorkItem, ...], item_urls: dict[int, str],
+) -> tuple[ReviewerDeltaRow, ...]:
+    return tuple(
+        ReviewerDeltaRow(
+            label=f"ADO#{item.id}",
+            title=item.title,
+            detail=f"Owner: {item.assigned_to or 'Unowned'} | Status: {item.state or 'Unknown'}",
+            ado_url=item_urls.get(item.id),
+        )
+        for item in items[:5]
+    )
 
 
 def _build_context_rows(

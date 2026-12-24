@@ -534,6 +534,7 @@ def _parse_edition_config(raw_edition: dict[str, Any], path: Path) -> EditionCon
         type_scale_v2=bool(raw_edition.get("type_scale_v2", False)),
         executive_style=bool(raw_edition.get("executive_style", False)),
         calibration_pilot=bool(raw_edition.get("calibration_pilot", False)),
+        carry_forward_prose=_parse_bool(raw_edition.get("carry_forward_prose", False), "carry_forward_prose"),
         audience_scope_ids=tuple(str(scope_id) for scope_id in (raw_edition.get("audience_scope_ids") or ())),
     )
 

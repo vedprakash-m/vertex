@@ -945,7 +945,7 @@ Use --drill to run the rollback in a sandbox and record proof s7a_rollback_drill
 | --issue INTEGER | integer | No |  | Issue number to render. Defaults to next issue. |
 | --dry-run | boolean | No | False | Generate draft outputs without archive writes. Narrative seeding may still write draft narrative files for the current issue. |
 | --projector-preview | boolean | No | False | Write a separate 1080p HTML preview for a newsletter dry run. |
-| --reseed | boolean | No | False | Delete seedable draft narratives for the target issue before re-seeding from the trusted baseline. Dry-run only. |
+| --reseed | boolean | No | False | Write a separate prior-text preview without changing the normal draft or manifest. Dry-run only. |
 | --no-seed | boolean | No | False | Skip trusted-baseline narrative seeding for this run and render from scaffold templates or existing narratives instead. |
 | --offline | boolean | No | False | Render from the newest cached snapshot without live ADO or Kusto calls. |
 | --diff | boolean | No | False | Compare the current draft against the last dry-run and print a diff summary. |
@@ -986,7 +986,7 @@ Use --drill to run the rollback in a sandbox and record proof s7a_rollback_drill
 | --issue INTEGER | integer | No |  | Issue number to render. Defaults to next issue. |
 | --dry-run | boolean | No | False | Generate draft outputs without archive writes. Narrative seeding may still write draft narrative files for the current issue. |
 | --projector-preview | boolean | No | False | Write a separate 1080p HTML preview for a newsletter dry run. |
-| --reseed | boolean | No | False | Delete seedable draft narratives for the target issue before re-seeding from the trusted baseline. Dry-run only. |
+| --reseed | boolean | No | False | Write a separate prior-text preview without changing the normal draft or manifest. Dry-run only. |
 | --no-seed | boolean | No | False | Skip trusted-baseline narrative seeding for this run and render from scaffold templates or existing narratives instead. |
 | --offline | boolean | No | False | Render from the newest cached snapshot without live ADO or Kusto calls. |
 | --diff | boolean | No | False | Compare the current draft against the last dry-run and print a diff summary. |

@@ -292,7 +292,11 @@ def next_issue_narrative_templates(
     bundle,
     *,
     is_continuity_layout_fn,
+    carry_forward_prose: bool = False,
 ) -> dict[str, str]:
+    if not carry_forward_prose:
+        prefix = "chapter_" if is_continuity_layout_fn(bundle) else "ws_"
+        return {"exec_summary.md": "", **{f"{prefix}{section_id}.md": "" for section_id in report.workstream_blurbs}}
     templates = {"exec_summary.md": report.exec_summary_text}
     prefix = "chapter_" if is_continuity_layout_fn(bundle) else "ws_"
     templates.update({f"{prefix}{section_id}.md": blurb for section_id, blurb in report.workstream_blurbs.items()})

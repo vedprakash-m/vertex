@@ -1,10 +1,12 @@
 <a id="{{ band.anchor_id }}"></a>
-{% set columns = band.cells | length %}
-{% set cell_width = (100 / columns) | round(2) %}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" data-vertex-block="scorecard-band-{{ band.band_id }}" style="width:100%; border-collapse:separate; border-spacing:0; margin:0 0 14px 0; border:1px solid #E5E7EB; background-color:#FFFFFF; table-layout:fixed;">
+{% set count = band.cells | length %}
+{% set columns = 5 if count > 5 else count %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" data-vertex-block="scorecard-band-{{ band.band_id }}" style="width:100%; border-collapse:separate; border-spacing:0; margin:0 0 14px 0; border:1px solid #E5E7EB; background-color:#FFFFFF;{% if count <= 5 %} table-layout:fixed;{% endif %}">
   <tr>
     <td colspan="{{ columns }}" style="padding:8px 10px 6px 10px; font-size:12px; line-height:1.4; font-weight:700; color:#374151;">{{ band.title }}</td>
   </tr>
+  {% if count <= 5 %}
+  {% set cell_width = (100 / columns) | round(2) if columns else 100 %}
   <tr>
     {% for cell in band.cells %}
     <td width="{{ cell_width }}%" style="width:{{ cell_width }}%; padding:6px 4px 8px 4px; border-top:1px solid #E5E7EB; border-right:{% if not loop.last %}1px solid #FFFFFF{% else %}0{% endif %}; background-color:{{ cell.risk | risk_bg }}; vertical-align:top; text-align:center;">
@@ -14,4 +16,26 @@
     </td>
     {% endfor %}
   </tr>
+  {% else %}
+  {% for row in band.cells | batch(5) %}
+  {% set row_count = row | length %}
+  {% set cell_width = 20.0 if count > 5 else ((100 / row_count) | round(2)) %}
+  <tr><td colspan="{{ columns }}" style="padding:0;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; border-collapse:separate; border-spacing:0; table-layout:fixed;">
+      <tr>
+        {% for cell in row %}
+        <td width="{{ cell_width }}%" height="62" bgcolor="{{ cell.risk | risk_bg }}" style="width:{{ cell_width }}%; height:62px; padding:0; border-top:1px solid #E5E7EB; border-right:{% if not loop.last or count > 5 and row_count < 5 %}1px solid #FFFFFF{% else %}0{% endif %}; background-color:{{ cell.risk | risk_bg }}; vertical-align:top; text-align:center;">
+          <table role="presentation" width="100%" height="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; height:100%; border-collapse:collapse;">
+            <tr><td style="padding:6px 4px 0 4px; vertical-align:top; overflow-wrap:anywhere; word-break:break-word;"><p style="margin:0 0 4px 0; font-size:10px; line-height:1.2; font-weight:700; color:{{ cell.risk | risk_fg }}; text-transform:uppercase; letter-spacing:0.02em; overflow-wrap:anywhere; word-break:break-word; white-space:normal;">{% if cell.anchor_id %}<a href="#{{ cell.anchor_id }}" style="color:{{ cell.risk | risk_fg }}; text-decoration:none; overflow-wrap:anywhere; word-break:break-word;">{{ cell.label | scorecard_short_label }}</a>{% else %}{{ cell.label | scorecard_short_label }}{% endif %}</p></td></tr>
+            <tr><td height="100%" style="height:100%; padding:0 4px; vertical-align:top;">{% if cell.eta_label %}<p style="margin:0 0 4px 0; font-size:10px; line-height:1.2; color:{{ cell.risk | risk_fg }}; overflow-wrap:anywhere; word-break:break-word;">{{ cell.eta_label }}</p>{% endif %}</td></tr>
+            <tr><td height="1" style="height:1px; padding:0 4px 8px 4px; vertical-align:bottom;"><p style="margin:0; font-size:12px; line-height:1.2; font-weight:800; color:{{ cell.risk | risk_fg }}; overflow-wrap:anywhere; word-break:break-word;">{{ cell.risk | risk_label }}</p></td></tr>
+          </table>
+        </td>
+        {% endfor %}
+        {% if count > 5 and row_count < 5 %}{% for empty in range(5 - row_count) %}<td width="{{ cell_width }}%" style="width:{{ cell_width }}%; padding:0;"></td>{% endfor %}{% endif %}
+      </tr>
+    </table>
+  </td></tr>
+  {% endfor %}
+  {% endif %}
 </table>

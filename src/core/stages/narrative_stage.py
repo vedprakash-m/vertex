@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import html
+import json
+from pathlib import Path
 
-from src.core.continuation_contract import build_bridge_section_roster_ids
+from src.core.continuation_contract import build_bridge_section_roster_ids, fill_empty_workstream_gaps
+from src.core.narrative_store import load_chapter_notes
+from src.core.edition_resolver import get_program_output_dir
 from src.core.exceptions import ConfigError
 from src.core.jinja_filters import build_anchor
 from src.core.models import EditionType
@@ -11,6 +16,7 @@ from src.core.narrative_store import narrative_seeding_disabled
 from src.core.narrative_store import preview_narratives_from_prior
 from src.core.narrative_store import seed_narratives_from_prior
 from src.core.narrative_store import sync_published_baseline_to_target
+from src.core.overrides_store import preview_overrides_from_prior
 from src.core.pipeline import StageContext
 from src.core.workstream_registry import build_workstream_issue_snapshot_from_packets, load_workstream_registry, section_id_for_slice_contract
 
@@ -20,6 +26,7 @@ class NarrativeStage:
         return "narrative"
 
     def execute(self, ctx: StageContext) -> StageContext:
+        import sys
         if ctx.resolved_edition_type == EditionType.LOOKBACK or ctx.narratives_dir is not None:
             return ctx
         if (
@@ -109,12 +116,53 @@ class NarrativeStage:
         valid_seed_filenames = _build_valid_seed_filenames(ctx, continuity_chapters, narrative_templates)
         removed_section_ids = set(ctx.overrides_document.removed_sections)
         previewed_narratives: dict[str, str] = {}
+        carry_forward_prose = getattr(getattr(ctx.bundle.config, "edition", None), "carry_forward_prose", False)
+        preview_path = prose_preview_path(ctx.edition_name, ctx.resolved_issue_number, ctx.reports_root)
+        if not (ctx.dry_run and ctx.reseed):
+            preview_path.unlink(missing_ok=True)
+            preview_path.with_suffix(".html").unlink(missing_ok=True)
+        elif ctx.dry_run and ctx.reseed:
+            preview_path.with_suffix(".html").unlink(missing_ok=True)
         if (
             ctx.trusted_baseline_issue_number is not None
             and not ctx.no_seed
-            and not seeding_disabled
+            and (not seeding_disabled or (ctx.dry_run and ctx.reseed))
         ):
-            if ctx.dry_run:
+            if ctx.dry_run and ctx.reseed:
+                from src.core.narrative_store import _load_seed_source_narratives
+                prior, _ = _load_seed_source_narratives(
+                    ctx.edition_name, ctx.trusted_baseline_issue_number, reports_root=ctx.reports_root,
+                    archive_root=ctx.archive_root, programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+                )
+                prior_overrides = preview_overrides_from_prior(
+                    ctx.edition_name, target_issue_number=ctx.resolved_issue_number,
+                    source_issue_number=ctx.trusted_baseline_issue_number, reports_root=ctx.reports_root,
+                    archive_root=ctx.archive_root, programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+                    carry_forward_prose=True, ignore_current=True,
+                )
+                preview = {key: value for key, value in prior.items() if (
+                    key in valid_seed_filenames or key.startswith(("ws_", "chapter_"))
+                ) and key.removeprefix("ws_").removeprefix("chapter_").removesuffix(".md") not in removed_section_ids}
+                if prior_overrides.document is not None:
+                    doc = prior_overrides.document
+                    preview.update({key: value for key, value in {
+                        "edition_intro": doc.edition_intro, "forwarding_context": doc.forwarding_context,
+                        "chapter_subtitles": str(doc.chapter_subtitles) if doc.chapter_subtitles else None,
+                        "lt_commitment": doc.governance.lt_commitment,
+                        "decisions": "\n".join(f"{d.id}: {d.statement}" for d in doc.decisions) if doc.decisions else None,
+                    }.items() if value})
+                    for sc in doc.scorecards:
+                        if sc.footnote:
+                            preview[f"footnote:{sc.name}"] = sc.footnote
+                        for dim in sc.dimensions:
+                            for field in ("note", "summary", "eta"):
+                                value = getattr(dim, field)
+                                if value is not None:
+                                    preview[f"{sc.name}/{dim.name}/{field}"] = str(value)
+                preview_path.parent.mkdir(parents=True, exist_ok=True)
+                preview_path.write_text(json.dumps(preview), encoding="utf-8")
+                print(f"RESEED PREVIEW: {preview_path.with_suffix('.html')}", file=sys.stderr)
+            elif ctx.dry_run and carry_forward_prose:
                 previewed_narratives = preview_narratives_from_prior(
                     ctx.edition_name,
                     target_issue_number=ctx.resolved_issue_number,
@@ -125,7 +173,7 @@ class NarrativeStage:
                     archive_root=ctx.archive_root,
                     programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
                 )
-            else:
+            elif not ctx.dry_run and carry_forward_prose:
                 seed_narratives_from_prior(
                     ctx.edition_name,
                     target_issue_number=ctx.resolved_issue_number,
@@ -161,7 +209,7 @@ class NarrativeStage:
                     if name.startswith("ws_") and name not in narrative_templates
                 }
             )
-        elif ctx.resolved_edition_type == EditionType.DETAILED and ctx.trusted_baseline_issue_number is not None:
+        elif ctx.resolved_edition_type == EditionType.DETAILED:
             narrative_templates.update(
                 {
                     name: content
@@ -197,6 +245,7 @@ class NarrativeStage:
                 templates=narrative_templates,
                 reports_root=ctx.reports_root,
                 programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+                preserve_authored=not carry_forward_prose,
             )
             loaded_narratives = load_narratives(
                 ctx.edition_name,
@@ -219,7 +268,10 @@ class NarrativeStage:
                     visible_section_ids,
                     edition_name=ctx.edition_name,
                 )
-            workstream_blurbs = support.active_chapter_notes(loaded_narratives, active_chapters)
+            workstream_blurbs = (
+                load_chapter_notes(loaded_narratives, active_chapters, include_empty=True)
+                if not is_continuity_layout else support.active_chapter_notes(loaded_narratives, active_chapters)
+            )
             for chapter in active_chapters:
                 workstream_blurbs.setdefault(chapter.id, "")
             supplemental_section_ids = set(visible_section_ids)
@@ -244,11 +296,14 @@ class NarrativeStage:
                     current_section_ids=raw_visible_section_ids,
                     loaded_narratives=loaded_narratives,
                     removed_section_ids=removed_section_ids,
+                    programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+                    carry_forward_prose=carry_forward_prose,
                 )
                 workstream_blurbs.update(
                     support.active_workstream_blurbs(loaded_narratives, bridge_visible_section_ids)
                 )
                 supplemental_section_ids |= bridge_diagnostic_section_ids
+                fill_empty_workstream_gaps(workstream_blurbs, bridge_visible_section_ids, carry_forward_prose=carry_forward_prose)
             if (
                 ctx.resolved_edition_type == EditionType.FOCUSED
                 and not ctx.section_filter_ids
@@ -308,6 +363,8 @@ class NarrativeStage:
                 current_section_ids=raw_visible_section_ids,
                 loaded_narratives=loaded_narratives,
                 removed_section_ids=removed_section_ids,
+                programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+                carry_forward_prose=carry_forward_prose,
             )
             if ctx.section_filter_ids:
                 visible_section_ids = _select_requested_section_ids(
@@ -316,6 +373,7 @@ class NarrativeStage:
                     edition_name=ctx.edition_name,
                 )
             workstream_blurbs = support.active_workstream_blurbs(loaded_narratives, visible_section_ids)
+            fill_empty_workstream_gaps(workstream_blurbs, visible_section_ids, carry_forward_prose=carry_forward_prose)
             workstream_narrative_history = build_workstream_narrative_history(
                 edition=ctx.edition_name,
                 issue_number=ctx.resolved_issue_number,
@@ -351,6 +409,29 @@ class NarrativeStage:
             workstream_blurbs=workstream_blurbs,
             workstream_narrative_history=workstream_narrative_history,
         )
+
+
+def prose_preview_path(edition: str, issue: int, reports_root: Path) -> Path:
+    from src.core.edition_resolver import resolve_edition_paths
+    programs_root = reports_root.parent / "programs"
+    output_root = (
+        get_program_output_dir(edition, programs_root=programs_root)
+        if resolve_edition_paths(edition, programs_root=programs_root) is not None
+        else reports_root / edition
+    )
+    return output_root / f"issue_{issue:03d}" / "reseed_preview.json"
+
+
+def render_prose_preview(edition: str, issue: int, reports_root: Path) -> str:
+    path = prose_preview_path(edition, issue, reports_root)
+    if not path.exists():
+        return ""
+    preview = json.loads(path.read_text(encoding="utf-8"))
+    if not preview:
+        return ""
+    rows = "".join(f"<p><strong>{html.escape(key)}</strong><br>{html.escape(value)}</p>"
+                   for key, value in preview.items())
+    return f'<aside><h2>RESEED PREVIEW - prior issue text only; not part of this issue</h2>{rows}</aside>'
 
 
 def _select_requested_section_ids(

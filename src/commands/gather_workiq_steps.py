@@ -6,14 +6,91 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src.commands.gather_pipeline.workiq_planning_stage import _M365_DISCOVERY_RESULT_LIMIT
-from src.commands.gather_workiq_helpers import workiq_reason_category
+from src.commands.gather_workiq_helpers import workiq_reason_category, workiq_quarantine_reason
 from src.core.gather_run_manifest import WorkIQPlanReceipt
 from src.core.m365_registry_store import M365RegistryArtifact
 from src.core.m365_router_interface import IM365TopicRouter
-from src.core.models_v2 import Signal, Workstream
+from src.core.models_v2 import IntegrationError, Signal, Workstream
 from src.m365.agency_bridge import AgencyBridge
 from src.m365.autonomous_registry_discovery import run_m365_discovery_pass
 from src.m365.workiq_retriever import WorkIQRunBudget
+
+
+def workiq_limit_advice(error: str) -> str | None:
+    text = error.casefold().replace("_", " ")
+    if "call limit" in text or "calls exhausted" in text:
+        return "WorkIQ call limit reached; retry in the next gather."
+    if any(value in text for value in ("time limit", "deadline", "timed out", "timeout", "budget exhausted")):
+        return "WorkIQ time limit reached; retry in the next gather."
+    return None
+
+
+def finalize_workiq_receipt(receipt: WorkIQPlanReceipt, *, received: int | None, kept: int | None,
+                             discarded: int | None, reasons: dict[str, int],
+                             no_transcript: int | None = None) -> WorkIQPlanReceipt:
+    if received is not None and kept is not None:
+        kept = min(max(0, kept), received)
+        discarded = max(0, received - kept)
+    elif received is not None and discarded is not None:
+        kept = max(0, received - discarded)
+    bounded: dict[str, int] = {}
+    remaining = discarded or 0
+    for reason, count in reasons.items():
+        amount = min(max(0, count), remaining)
+        if amount:
+            bounded[reason] = amount
+            remaining -= amount
+    if remaining:
+        bounded["unknown"] = bounded.get("unknown", 0) + remaining
+    receipt_reason = next(iter(bounded), "no_transcript" if no_transcript else receipt.reason_category)
+    return replace(receipt, received=received, kept=kept, discarded=discarded,
+                   discard_reasons=tuple(bounded.items()),
+                   no_transcript=min(no_transcript, kept) if no_transcript and kept is not None else no_transcript or None,
+                   reason_category=receipt_reason)
+
+
+def _reconcile_workiq_quarantine_errors(*, signals: tuple[Signal, ...],
+                                         integration_error_sink: list[IntegrationError] | None) -> None:
+    if integration_error_sink is None:
+        return
+    aggregate: dict[str, str] = {}
+    for signal in signals:
+        metadata = signal.metadata or {}
+        if isinstance(metadata, dict) and metadata.get("quarantined") is True and isinstance(metadata.get("error"), str):
+            reason = workiq_quarantine_reason(metadata["error"])
+            if reason is not None:
+                aggregate[reason] = metadata["error"]
+    if not aggregate:
+        return
+    emitted: set[str] = set()
+    reconciled: list[IntegrationError] = []
+    for detail in integration_error_sink:
+        if detail.source.strip().lower() != "workiq" or detail.stage.strip().lower() != "quarantine":
+            reconciled.append(detail)
+            continue
+        reason = workiq_quarantine_reason(detail.message)
+        if reason is None or reason not in aggregate:
+            reconciled.append(detail)
+            continue
+        if reason not in emitted:
+            reconciled.append(replace(detail, message=aggregate[reason]))
+            emitted.add(reason)
+    integration_error_sink[:] = reconciled
+
+
+def format_workiq_receipt(receipt: WorkIQPlanReceipt) -> str:
+    text = f"[workiq] plan {receipt.plan_index + 1} {receipt.status}: {receipt.query_name}"
+    if receipt.reason_category:
+        text += f" | {receipt.reason_category}"
+    if receipt.received is not None:
+        text += f" | received={receipt.received}, kept={receipt.kept}, discarded={receipt.discarded}"
+    if receipt.discard_reasons:
+        text += " | discard_reasons=" + ",".join(f"{reason}:{count}" for reason, count in receipt.discard_reasons)
+    if receipt.no_transcript:
+        text += f" | no_transcript={receipt.no_transcript}"
+    if receipt.reason_category and (advice := workiq_limit_advice(receipt.reason_category)):
+        text += f" | {advice}"
+    return text
 
 
 def _append_workiq_step_receipt(sink: list[WorkIQPlanReceipt] | None,
@@ -60,13 +137,18 @@ def run_workiq_steps(
         nonlocal discovery_failed
         start = clock()
         started = datetime.now(timezone.utc)
-        if budget.step_exhausted():
+        if budget.retrieval_remaining() <= 0 or (
+            name not in {"registry_reroute", "registry_metric_refresh"} and budget.step_exhausted()
+        ):
             if name != "discovery":
-                emit(sink, callback, name, "not_started", 0.0, started, "not_started")
+                emit(sink, callback, name, "not_started", 0.0, started, budget.stop_reason() or "not_started")
             return None
+        limit_reason = None
         try:
             with budget.step_scope(name, half=half):
                 value = action()
+                if name.startswith("seeded_resolution"):
+                    limit_reason = budget.stop_reason()
                 deadline = budget.step_deadline(name)
                 if budget.retrieval_remaining() <= 0 or (deadline is not None and clock() > deadline):
                     if name == "discovery":
@@ -82,7 +164,7 @@ def run_workiq_steps(
             append_error(f"WorkIQ {name} failed.")
             return None
         if name != "discovery":
-            emit(sink, callback, name, "finished", clock() - start, started)
+            emit(sink, callback, name, "failed" if limit_reason else "finished", clock() - start, started, limit_reason)
         return value
 
     for error in step("seeded_resolution:1", lambda: seeded(registry_artifacts), half=True) or ():
@@ -105,7 +187,8 @@ def run_workiq_steps(
         if discovered is not None and any(error.startswith(name) for error in discovery_errors):
             status = "failed"
         emit(sink, callback, name, status, 0.0, datetime.now(timezone.utc),
-             "not_started" if status == "not_started" else "provider_error" if status == "failed" else None)
+             (budget.stop_reason() or "not_started") if status == "not_started"
+             else "provider_error" if status == "failed" else None)
     for error in discovery_errors:
         append_error(error)
     if discovered_artifacts:

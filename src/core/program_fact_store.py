@@ -663,6 +663,18 @@ def load_program_facts(
         # Program is fully in primary mode — no shim facts needed at all.
         return snapshot
 
+    return merge_current_state_shim(
+        snapshot, program_id=program_id, fact_types=fact_types, programs_root=programs_root,
+        editions_root=editions_root, archive_root=archive_root, sor_state=sor_state,
+        _omit_action_shim=_omit_action_shim,
+    )
+
+
+def merge_current_state_shim(
+    snapshot: ProgramFactSnapshot, *, program_id: str, fact_types: tuple[str, ...] | None = None,
+    programs_root: Path | None = None, editions_root: Path | None = None, archive_root: Path | None = None,
+    sor_state: FactSorState | None = None, _omit_action_shim: bool = False,
+) -> ProgramFactSnapshot:
     # S-5a: if a sor_state with family_modes is provided, exclude shim facts
     # for families that have been individually flipped to "primary".
     primary_families: frozenset[str] = frozenset()

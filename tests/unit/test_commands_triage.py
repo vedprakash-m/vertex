@@ -2332,7 +2332,7 @@ def _seed_v2_triage_layout(repo_root: Path, tmp_path: Path) -> tuple[Path, Path,
     archive_root = tmp_path / "archive"
     editions_root, programs_root = _write_demo_v2_layout(tmp_path)
     program_dir = programs_root / "acme"
-    (programs_root / "demo").rename(program_dir)
+    shutil.move(str(programs_root / "demo"), str(program_dir))
     for path in program_dir.rglob("*.yaml"):
         path.write_text(path.read_text(encoding="utf-8").replace("demo", "acme"), encoding="utf-8")
     edition = yaml.safe_load((editions_root / "demo_weekly.yaml").read_text(encoding="utf-8"))

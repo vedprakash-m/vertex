@@ -27,7 +27,7 @@
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; border-collapse:collapse; margin:0 0 16px 0; border:1px solid #E5E7EB; background-color:#FFFFFF;">
   <tr>
     <td style="padding:16px 20px; background-color:#BF8F00; color:#000000; border-bottom:1px solid #E5E7EB;">
-      <p style="margin:0 0 6px 0; font-size:12px; line-height:1.4; font-weight:700; letter-spacing:0.05em; text-transform:uppercase;">Program Health: ON TRACK, STABLE</p>
+      <p style="margin:0 0 6px 0; font-size:12px; line-height:1.4; font-weight:700; letter-spacing:0.05em; text-transform:uppercase; color:#000000;">Program Health: ON TRACK, STABLE</p>
 <p style="margin:0 0 6px 0; font-size:14px; line-height:1.5; color:#000000;">4 dimensions need input; health assessment is incomplete.</p><p style="margin:0 0 6px 0; font-size:13px; line-height:1.5; color:#000000;">Milestones: 3 unknown. Longest dependency chain: Design, M3 - Code Complete.</p>      <p style="margin:0 0 6px 0; font-size:14px; line-height:1.5; font-weight:700; color:#000000;">Leadership ask: Assess 4 dimensions before making health decisions.</p>
       <p style="margin:0; font-size:12px; line-height:1.5; color:#000000;">~1 min read · Narrative Edition</p>
     </td>

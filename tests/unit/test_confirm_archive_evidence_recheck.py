@@ -35,12 +35,25 @@ from src.core.trajectory import get_trajectory_path
 from tests.unit import test_commands_confirm as confirm_tests
 from tests.unit.test_commands_confirm import (
     _isolate_fact_store_db as _isolate_fact_store_db,
-    test_confirm_issue_archives_outputs_and_resets_active_state as _exercise_actual_confirm,
+    test_confirm_issue_archives_outputs_and_resets_active_state as _actual_confirm,
 )
 from tests.unit.test_commands_report import (
     repo_root as repo_root,
     test_generate_report_draft_builds_lookback_from_confirmed_archive as _build_lookback,
 )
+
+
+def _exercise_actual_confirm(repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stage = confirm_tests.stage_v2_report_workspace
+    def opted_in(*args, **kwargs):
+        reports = stage(*args, **kwargs)
+        edition = reports.parent / "programs" / "acme" / "editions" / "acme_weekly.yaml"
+        raw = yaml.safe_load(edition.read_text(encoding="utf-8"))
+        raw["carry_forward_prose"] = True
+        edition.write_text(yaml.safe_dump(raw), encoding="utf-8")
+        return reports
+    monkeypatch.setattr(confirm_tests, "stage_v2_report_workspace", opted_in)
+    _actual_confirm(repo_root, tmp_path, monkeypatch)
 
 
 def test_source_selector_drift_blocks_before_fact_store_access(

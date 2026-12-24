@@ -104,6 +104,7 @@ def _build_report_config_document(resolved: ResolvedEdition, knowledge: Knowledg
             "send_day": resolved.edition.send_day,
             "send_time_local": resolved.edition.send_time_local,
             "timezone": resolved.edition.timezone,
+            "carry_forward_prose": resolved.edition.carry_forward_prose,
         },
         "layout_mode": resolved.edition.layout_mode,
         "cadence_note": resolved.edition.cadence_note,

@@ -8,6 +8,9 @@ protection, and truncation metadata.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from pathlib import Path
+
 import pytest
 
 from src.core.ado_relations import (
@@ -142,17 +145,187 @@ def test_dependency_forward_reverse_produce_correct_blocker_blocked_via_dependen
 
 
 def test_known_relation_types_is_versioned_and_includes_the_real_dependency_names() -> None:
-    assert KNOWN_RELATION_TYPES_VERSION == "4"
+    assert KNOWN_RELATION_TYPES_VERSION == "5"
     assert "System.LinkTypes.Dependency-Forward" in KNOWN_RELATION_TYPES
     assert "System.LinkTypes.Dependency-Reverse" in KNOWN_RELATION_TYPES
     assert "System.LinkTypes.Hierarchy-Forward" in KNOWN_RELATION_TYPES
+    assert "System.LinkTypes.Hierarchy-Reverse" in KNOWN_RELATION_TYPES
     assert "Microsoft.VSTS.Common.Affects-Forward" in KNOWN_RELATION_TYPES
     assert "Microsoft.VSTS.Common.Affects-Reverse" in KNOWN_RELATION_TYPES
     assert "Hyperlink" in KNOWN_RELATION_TYPES
     assert "System.LinkTypes.Duplicate-Forward" in KNOWN_RELATION_TYPES
+    assert "System.LinkTypes.Duplicate-Reverse" in KNOWN_RELATION_TYPES
     assert "System.LinkTypes.Remote.Dependency-Forward" in KNOWN_RELATION_TYPES
+    assert "System.LinkTypes.Remote.Dependency-Reverse" in KNOWN_RELATION_TYPES
     assert "System.LinkTypes.Remote.Related" in KNOWN_RELATION_TYPES
+    assert "System.LinkTypes.Related" in KNOWN_RELATION_TYPES
+    assert "ArtifactLink" in KNOWN_RELATION_TYPES
     assert "AttachedFile" in KNOWN_RELATION_TYPES
+
+
+@pytest.mark.parametrize("rel_type", [
+    "System.LinkTypes.Duplicate-Reverse",
+    "Duplicate-Reverse",
+])
+def test_duplicate_reverse_is_not_a_dependency_and_follows_its_local_target(rel_type: str) -> None:
+    from src.core.dependency_graph import dependency_from_authoritative_relation
+
+    edge = parse_relations_for_work_item(100, [
+        _raw_relation(rel_type, "https://dev.azure.com/example/project/_apis/wit/workItems/200", name="Duplicate Of"),
+    ])[0]
+    assert edge.relation_kind is RelationKind.DUPLICATE
+    assert edge.direction == "reverse"
+    assert edge.target_kind is RelationTargetKind.WORK_ITEM
+    assert edge.target_id == "200"
+    assert edge.attributes == (("name", "Duplicate Of"),)
+    assert dependency_from_authoritative_relation(edge, program_id="demo") is None
+    result = traverse_relations((edge,), start_ids=[100], max_depth=2)
+    assert result.visited_ids == frozenset({100, 200})
+    assert result.errors == ()
+
+
+@pytest.mark.parametrize("rel_type", [
+    "System.LinkTypes.Remote.Dependency-Reverse",
+    "Remote.Dependency-Reverse",
+])
+def test_remote_reverse_is_never_a_colliding_local_item(rel_type: str) -> None:
+    from src.core.dependency_graph import dependency_from_authoritative_relation, relations_to_dependencies
+
+    edge = parse_relations_for_work_item(100, [
+        _raw_relation(rel_type, "https://other.example/project/_apis/wit/workItems/200", name="Consumes From"),
+    ])[0]
+    assert edge.relation_kind is RelationKind.SUCCESSOR
+    assert edge.direction == "reverse"
+    assert edge.target_kind is RelationTargetKind.REMOTE_WORK_ITEM
+    assert edge.target_id == "200"
+    assert edge.attributes == (("name", "Consumes From"),)
+    assert dependency_from_authoritative_relation(edge, program_id="demo") is None
+    assert relations_to_dependencies((edge,), program_id="demo") == ()
+    local = _edge(200, "300")
+    result = traverse_relations((edge, local), start_ids=[100], max_depth=3)
+    assert result.visited_ids == frozenset({100})
+    assert result.errors == ()
+
+
+def test_remote_link_prefix_is_not_local_even_for_unknown_types() -> None:
+    edge = parse_relations_for_work_item(100, [
+        _raw_relation("System.LinkTypes.Remote.Custom-Forward", "vstfs:///WorkItemTracking/WorkItem/200"),
+    ])[0]
+    assert edge.relation_kind is RelationKind.UNKNOWN
+    assert edge.target_kind is RelationTargetKind.REMOTE_WORK_ITEM
+    assert "remote_work_item:200" in relation_quarantine_errors((edge,))[0].message
+    assert traverse_relations((edge,), start_ids=[100]).visited_ids == frozenset({100})
+
+
+def test_provider_relation_inventory_is_complete_for_system_types() -> None:
+    provider_system_types = {
+        "System.LinkTypes.Remote.Dependency-Forward", "System.LinkTypes.Remote.Dependency-Reverse",
+        "System.LinkTypes.Duplicate-Forward", "System.LinkTypes.Duplicate-Reverse",
+        "System.LinkTypes.Dependency-Forward", "System.LinkTypes.Dependency-Reverse",
+        "System.LinkTypes.Hierarchy-Forward", "System.LinkTypes.Hierarchy-Reverse",
+        "System.LinkTypes.Related", "System.LinkTypes.Remote.Related",
+    }
+    assert provider_system_types <= KNOWN_RELATION_TYPES
+    assert "System.LinkTypes.Remote.Custom-Forward" not in KNOWN_RELATION_TYPES
+
+
+def test_relation_inventory_version_does_not_change_checkpoint_fingerprints() -> None:
+    import json
+    import sqlite3
+
+    from src.core.ado_hydration import _relation_checkpoint_advances
+    from src.core.ado_hydration_checkpoints import (
+        HydrationSubresource, advance_checkpoint, ensure_checkpoint_table, read_checkpoints,
+    )
+
+    raw = [{"id": 100, "relations": [
+        _raw_relation("System.LinkTypes.Remote.Dependency-Reverse", "https://other.example/_apis/wit/workItems/200"),
+        _raw_relation("System.LinkTypes.Duplicate-Reverse", "vstfs:///WorkItemTracking/WorkItem/300"),
+    ]}]
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    ensure_checkpoint_table(conn)
+    now = datetime(2026, 12, 24, tzinfo=timezone.utc)
+    initial = _relation_checkpoint_advances(raw, {100}, "default", {})
+    assert len(initial) == 2
+    conn.execute("BEGIN")
+    for advance in initial:
+        advance_checkpoint(conn, advance, provider_instance_id="default", at=now)
+    conn.commit()
+    checkpoints = read_checkpoints(conn, "default", (100,), at=now)
+    after = _relation_checkpoint_advances(raw, {100}, "default", checkpoints)
+    assert [advance.cursor for advance in after] == [advance.cursor for advance in initial]
+    assert [advance.expected_cursor for advance in after] == [advance.cursor for advance in initial]
+    assert all(advance.expected_state == "current" for advance in after)
+    assert checkpoints[(100, HydrationSubresource.RELATIONS)].state == "current"
+    assert checkpoints[(100, HydrationSubresource.RELATIONS)].schema_version == 2
+    records = json.loads(checkpoints[(100, HydrationSubresource.RELATIONS)].evidence_json)["records"]
+    assert records == sorted([[relation["rel"], relation["url"]] for relation in raw[0]["relations"]])
+    conn.execute("BEGIN")
+    for advance in after:
+        advance_checkpoint(conn, advance, provider_instance_id="default", at=now)
+    conn.commit()
+    assert read_checkpoints(conn, "default", (100,), at=now)[(100, HydrationSubresource.RELATIONS)].cursor == initial[0].cursor
+
+
+def test_relation_inventory_version_leaves_persisted_dependency_facts_unchanged(tmp_path: Path) -> None:
+    from src.core.dependency_graph import sync_authoritative_relation_dependencies
+    from src.core.program_fact_store import load_program_facts
+
+    programs_root = tmp_path / "programs"
+    (programs_root / "acme").mkdir(parents=True)
+    local = parse_relations_for_work_item(100, [
+        _raw_relation("System.LinkTypes.Dependency-Forward", "vstfs:///WorkItemTracking/WorkItem/200"),
+    ])
+    sync_authoritative_relation_dependencies("acme", local, programs_root=programs_root)
+    db_root = tmp_path / "vertex-db"
+    before = load_program_facts("acme", db_root=db_root, programs_root=programs_root)
+    assert len(before.facts) == 1
+    assert before.facts[0].entity_refs == ("DEPENDENCY:ado-relation-200-blocks-100",)
+
+    reviewed = parse_relations_for_work_item(100, [
+        _raw_relation("System.LinkTypes.Remote.Dependency-Reverse", "https://other.example/_apis/wit/workItems/200"),
+        _raw_relation("System.LinkTypes.Duplicate-Reverse", "vstfs:///WorkItemTracking/WorkItem/200"),
+    ])
+    sync_authoritative_relation_dependencies("acme", (*local, *reviewed), programs_root=programs_root)
+    after = load_program_facts("acme", db_root=db_root, programs_root=programs_root)
+    assert len(after.facts) == 1
+    assert after.facts[0].natural_key == before.facts[0].natural_key
+    assert after.facts[0].lifecycle_state == before.facts[0].lifecycle_state
+    assert after.facts[0].payload == before.facts[0].payload
+
+
+def test_scope_with_only_reviewed_duplicate_and_remote_links_is_full(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from src.commands import gather
+    from src.commands.gather_pipeline.models import GatherArtifacts
+    from src.core.gather_run_manifest import RequiredScopeStatus, resolve_latest_committed_manifest
+    from src.core.integration_types import DiscoveryQueryResult
+
+    now = datetime(2026, 12, 24, tzinfo=timezone.utc)
+    edges = parse_relations_for_work_item(100, [
+        _raw_relation("System.LinkTypes.Duplicate-Reverse", "vstfs:///WorkItemTracking/WorkItem/200"),
+        _raw_relation("System.LinkTypes.Remote.Dependency-Reverse", "https://other.example/_apis/wit/workItems/200"),
+    ])
+    traversal = traverse_relations(edges, start_ids=[100])
+    artifacts = GatherArtifacts(
+        program_id="acme", scanned_items=1, discovered_signals=0, new_signals=0,
+        pending_review=0, trajectory_updates=0, auto_reviews_written=0, ado_calls=1,
+        integration_errors=traversal.errors,
+        ado_query_results=(DiscoveryQueryResult(
+            query_id="scope", scope_id="slice:scope", wiql_hash="a" * 64, captured_at=now,
+            raw_count=1, membership_ids=("100",), membership_hash="b" * 64,
+            cap_reached=False, completeness_state="FULL", page_count=1,
+        ),),
+    )
+    monkeypatch.setattr(gather, "_gather_program_impl", lambda *_args, **_kwargs: artifacts)
+    assert traversal.errors == ()
+    gather.gather_program("acme", as_of=now, programs_root=tmp_path)
+    manifest = resolve_latest_committed_manifest("acme", programs_root=tmp_path)
+    assert manifest is not None
+    assert manifest.required_scope_status is RequiredScopeStatus.FULL
+    assert gather._semantic_gather_exit_code(artifacts) == 0
 
 
 def test_synthetic_relation_aliases_are_typed() -> None:

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +117,7 @@ def load_archived_narratives(
 ) -> dict[str, str]:
     if programs_root is not None:
         _resolve_artifact_edition(edition, reports_root or REPORTS_ROOT, programs_root)
-    directory = get_archive_root(edition, archive_root) / "narratives" / f"issue_{issue_number:03d}"
+    directory = get_archive_root(edition, archive_root, programs_root=programs_root) / "narratives" / f"issue_{issue_number:03d}"
     if not directory.exists():
         return {}
     narratives = {
@@ -481,6 +482,7 @@ def sync_published_baseline_to_target(
         )
 
     target_dir = get_narratives_dir(edition, target_issue_number, reports_root, programs_root=programs_root)
+    seed_state = load_narrative_seeding_state(edition, target_issue_number, reports_root, programs_root=programs_root)
     if write:
         target_dir.mkdir(parents=True, exist_ok=True)
 
@@ -497,7 +499,8 @@ def sync_published_baseline_to_target(
 
         target_path = target_dir / filename
         fallback_content = fallback_source.get(filename, "")
-        if not _target_file_is_safe_to_replace(target_path, fallback_content, source_issue_number):
+        recorded_hash = seed_state.source_hashes.get(filename) if seed_state is not None and seed_state.source_hashes else None
+        if not _target_file_is_safe_to_replace(target_path, fallback_content, source_issue_number, recorded_hash=recorded_hash):
             skipped_files.append(filename)
             continue
 
@@ -556,6 +559,17 @@ def strip_scaffold_comments(text: str) -> str:
     if normalized.strip() == "<!-- state -->":
         return ""
     return normalized
+
+
+def load_chapter_notes(loaded: Mapping[str, str], chapters: Iterable[Any], *, include_empty: bool = False) -> dict[str, str]:
+    notes = {}
+    for chapter in chapters:
+        content = loaded.get(f"chapter_{chapter.id}.md", "")
+        if content.startswith(REMOVED_SECTION_MARKER):
+            continue
+        if content.strip() or include_empty:
+            notes[chapter.id] = content.strip()
+    return notes
 
 
 def find_unresolved_scaffold_placeholders(
@@ -637,6 +651,7 @@ def merge_narratives(
     reports_root: Path = REPORTS_ROOT,
     *,
     programs_root: Path | None = None,
+    preserve_authored: bool = False,
 ) -> Path:
     directory = get_narratives_dir(edition, issue_number, reports_root, programs_root=programs_root)
     directory.mkdir(parents=True, exist_ok=True)
@@ -650,7 +665,7 @@ def merge_narratives(
 
         content = path.read_text(encoding="utf-8")
         uncommented = _strip_removed_marker(content)
-        if uncommented != content:
+        if uncommented != content and (not preserve_authored or _is_scaffold_only_content(content, carry_forward_prose=False)):
             _write_markdown(path, uncommented)
 
     for filename, path in existing_paths.items():
@@ -658,6 +673,8 @@ def merge_narratives(
             continue
         content = path.read_text(encoding="utf-8")
         if _has_removed_marker(content):
+            continue
+        if preserve_authored and not _is_scaffold_only_content(content, carry_forward_prose=False):
             continue
         _write_markdown(path, f"{REMOVED_SECTION_MARKER}\n\n{content}")
 
@@ -673,7 +690,7 @@ def archive_narratives(
     programs_root: Path | None = None,
 ) -> Path:
     source_dir = get_narratives_dir(edition, issue_number, reports_root, programs_root=programs_root)
-    archive_dir = get_archive_root(edition, archive_root) / "narratives" / f"issue_{issue_number:03d}"
+    archive_dir = get_archive_root(edition, archive_root, programs_root=programs_root) / "narratives" / f"issue_{issue_number:03d}"
     if archive_dir.exists():
         shutil.rmtree(archive_dir)
     archive_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -725,7 +742,16 @@ def reset_narratives_for_next_issue(
     *,
     programs_root: Path | None = None,
 ) -> Path:
-    return merge_narratives(edition, next_issue_number, templates, reports_root, programs_root=programs_root)
+    directory = get_narratives_dir(edition, next_issue_number, reports_root, programs_root=programs_root)
+    directory.mkdir(parents=True, exist_ok=True)
+    for filename, template in templates.items():
+        path = directory / filename
+        try:
+            with path.open("x", encoding="utf-8") as handle:
+                handle.write(template if template.endswith("\n") else f"{template}\n")
+        except FileExistsError:
+            continue
+    return directory
 
 
 def _write_markdown(path: Path, content: str) -> None:
@@ -808,15 +834,20 @@ def _load_fallback_source_narratives(
     return {}, None
 
 
-def _target_file_is_safe_to_replace(target_path: Path, fallback_content: str, source_issue_number: int) -> bool:
+def _target_file_is_safe_to_replace(target_path: Path, fallback_content: str, source_issue_number: int, *, recorded_hash: str | None = None) -> bool:
     if not target_path.exists():
         return True
     current_content = target_path.read_text(encoding="utf-8")
-    if current_content.startswith(_published_seed_comment(source_issue_number)):
-        return True
     normalized_current = strip_scaffold_comments(current_content).strip()
     if not normalized_current:
         return True
+    if recorded_hash is not None:
+        body = strip_scaffold_comments(current_content)
+        if any(f"sha256:{hashlib.sha256(value.encode('utf-8')).hexdigest()}" == recorded_hash for value in (body, body.strip())):
+            return True
+        return False
+    if current_content.startswith(_published_seed_comment(source_issue_number)):
+        return bool(fallback_content.strip()) and normalized_current == fallback_content.strip()
     if not fallback_content.strip():
         return False
     return normalized_current == fallback_content.strip()
@@ -867,7 +898,7 @@ def _update_published_sync_seeding_manifest(
     manifest_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def _directory_is_seedable(directory: Path) -> bool:
+def _directory_is_seedable(directory: Path, *, carry_forward_prose: bool = True) -> bool:
     if not directory.exists():
         return True
     markdown_paths = sorted(directory.glob("*.md"))
@@ -875,19 +906,13 @@ def _directory_is_seedable(directory: Path) -> bool:
         return True
     for path in markdown_paths:
         content = path.read_text(encoding="utf-8")
-        if not _is_scaffold_only_content(content):
+        if not _is_scaffold_only_content(content, carry_forward_prose=carry_forward_prose):
             return False
     return True
 
 
-def _is_scaffold_only_content(content: str) -> bool:
-    first_nonblank = next((line.strip() for line in content.splitlines() if line.strip()), "")
-    if (
-        first_nonblank.startswith("<!-- SCAFFOLD")
-        or first_nonblank.startswith("<!-- vertex:scaffold")
-    ):
-        return True
-    return strip_scaffold_comments(content) == ""
+def _is_scaffold_only_content(content: str, *, carry_forward_prose: bool = True) -> bool:
+    return not strip_scaffold_comments(content).strip()
 
 
 def _normalize_seed_section_id(filename: str) -> str | None:

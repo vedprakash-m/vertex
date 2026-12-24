@@ -892,6 +892,7 @@ class EditionConfig:
     #: default -- an edition with no opt-in resolves zero extra recipients,
     #: matching every existing edition's current (unaffected) behavior.
     audience_scope_ids: tuple[str, ...] = ()
+    carry_forward_prose: bool = False
 
 
 @dataclass(frozen=True, slots=True)

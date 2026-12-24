@@ -32,7 +32,7 @@ def _files(root: Path) -> dict[Path, bytes | None]:
 
 def _isolate_resolution(monkeypatch: pytest.MonkeyPatch) -> dict[str, Mock]:
     dependencies = {
-        "load_bundle": Mock(return_value=SimpleNamespace(config=SimpleNamespace(edition=SimpleNamespace(type="detailed")))),
+        "load_bundle": Mock(return_value=SimpleNamespace(config=SimpleNamespace(edition=SimpleNamespace(type="detailed", carry_forward_prose=False)))),
         "find_edition_yaml": Mock(return_value=None),
         "read_archive_index": Mock(return_value=ArchiveIndex(edition="weekly", issues=())),
         "load_trusted_baseline_issue": Mock(return_value=None),
@@ -47,8 +47,17 @@ def _isolate_resolution(monkeypatch: pytest.MonkeyPatch) -> dict[str, Mock]:
         Mock(),
         SimpleNamespace(facts=()),
     )
+    dependencies["preview_overrides_from_prior"].return_value = SimpleNamespace(operator_checks=())
+    dependencies["seed_overrides_from_prior"].return_value = SimpleNamespace(operator_checks=())
     for name, dependency in dependencies.items():
         monkeypatch.setattr(resolution_stage, name, dependency)
+    for name in ("preview_overrides_from_prior", "seed_overrides_from_prior"):
+        recorder = dependencies[name]
+        def normalized(*args, _recorder=recorder, **kwargs):
+            if kwargs.get("carry_forward_prose") is False:
+                kwargs.pop("carry_forward_prose")
+            return _recorder(*args, **kwargs)
+        monkeypatch.setattr(resolution_stage, name, normalized)
     return dependencies
 
 
@@ -169,7 +178,15 @@ def test_coherent_resolution_keeps_issue_baseline_and_reseed_behavior(
     dependencies["find_edition_yaml"].return_value = root / "alpha" / "editions" / "weekly.yaml"
     typed_edition = Mock()
     typed_edition.return_value.program.id = "alpha"
+    typed_edition.return_value.edition = SimpleNamespace(carry_forward_prose=False)
     monkeypatch.setattr(resolution_stage, "resolve_edition", typed_edition)
+    edition_path = root / "alpha" / "editions" / "weekly.yaml"
+    edition_path.parent.mkdir(parents=True)
+    edition_path.write_text("program_id: alpha\n", encoding="utf-8")
+    if baseline != "empty":
+        check = root / "alpha" / "publications" / "weekly" / "issue_004" / "check_before_publishing.txt"
+        check.parent.mkdir(parents=True)
+        check.write_text("Check before publishing (source issue 003):\n", encoding="utf-8")
     monkeypatch.delenv("VERTEX_DB_PATH", raising=False)
     ctx = StageContext(
         edition_name="weekly", programs_root=root, reports_root=tmp_path / "reports",
@@ -227,7 +244,9 @@ def test_dry_run_previews_fact_snapshot_pin_when_committed_gather_is_required(
     dependencies = _isolate_resolution(monkeypatch)
     dependencies["find_edition_yaml"].return_value = root / "alpha" / "editions" / "weekly.yaml"
     program = SimpleNamespace(id="alpha", gather=SimpleNamespace(requires_committed_gather_run=True))
-    monkeypatch.setattr(resolution_stage, "resolve_edition", Mock(return_value=SimpleNamespace(program=program)))
+    monkeypatch.setattr(resolution_stage, "resolve_edition", Mock(return_value=SimpleNamespace(
+        program=program, edition=SimpleNamespace(carry_forward_prose=False),
+    )))
     monkeypatch.setattr(resolution_stage, "get_verified_committed_run_state", Mock(return_value=((), None)))
     monkeypatch.delenv("VERTEX_DB_PATH", raising=False)
     timestamp = datetime(2026, 10, 24, tzinfo=timezone.utc)

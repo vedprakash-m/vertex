@@ -1,15 +1,57 @@
 from __future__ import annotations
 
 import re
+from datetime import date
+from pathlib import Path
 from typing import Any, Callable
 
+from src.core.edition_resolver import resolve_edition
 from src.core.forecast_engine import ETAForecast
 from src.core.config_loader import ReportBundle
 from src.core.attribution_engine import build_query_citation
-from src.core.jinja_filters import build_anchor, risk_label
+from src.core.jinja_filters import build_anchor, format_date, risk_label, strip_internal_action_tag
+from src.core.knowledge_store import load_program_knowledge
 from src.core.models import DeltaSet, DimensionRisk, EditionType, EvidencePacket, ReviewState, RiskLevel, ScorecardDelta, ScorecardEvidencePacket, WorkItem
+from src.core.models_v2 import ActionItem, ActionStatus, PersonDirectory
 from src.core.overrides_store import OverridesDocument
+from src.core.quality_gates.current_state import load_current_actions
 from src.core.view_models import ScorecardData, Top3Item, WorkstreamData
+from src.core.workspace_paths import PROGRAMS_ROOT
+
+
+class _DetailSection(tuple):
+    workstream_id: str | None
+    program_id: str | None
+    ownership: dict[tuple[str, str], tuple[str, tuple[int, ...]]]
+
+    def __new__(cls, values: tuple, *, workstream_id: str | None, program_id: str | None,
+                ownership: dict[tuple[str, str], tuple[str, tuple[int, ...]]] | None = None) -> _DetailSection:
+        instance = super().__new__(cls, values)
+        instance.workstream_id = workstream_id
+        instance.program_id = program_id
+        instance.ownership = ownership or {}
+        return instance
+
+
+def _configured_workstream_ids(
+    bundle: ReportBundle, slice_contracts: dict[tuple[str, str], Any], *, programs_root: Path = PROGRAMS_ROOT,
+) -> dict[tuple[str, str], str]:
+    ids: dict[tuple[str, str], str] = {}
+    for (scorecard_name, dimension_name), contract in slice_contracts.items():
+        workstream_id = getattr(contract, "workstream_id", None)
+        if not workstream_id and getattr(contract, "section", None) == getattr(contract, "workstream", None):
+            workstream_id = getattr(contract, "workstream", None)
+        if isinstance(workstream_id, str) and workstream_id.strip():
+            ids[(scorecard_name, dimension_name)] = workstream_id
+    edition_name = getattr(getattr(bundle, "config", None), "edition", None)
+    edition_name = getattr(edition_name, "name", None)
+    if edition_name:
+        resolved = resolve_edition(edition_name, programs_root=programs_root)
+        if resolved is not None:
+            for scorecard in resolved.scorecards:
+                for dimension in scorecard.dimensions:
+                    ids[(scorecard.name, dimension.name)] = dimension.workstream_id
+    return ids
 
 
 def _detail_section_id(scorecard_name: str, dimension_name: str) -> str:
@@ -131,12 +173,29 @@ def _iter_detail_sections(
     ado_query_base_url: str,
     slice_contracts: dict[tuple[str, str], Any],
     dimension_sort_rank: Callable[[DimensionRisk], int],
+    programs_root: Path = PROGRAMS_ROOT,
+    include_hidden: bool = False,
 ) -> tuple[tuple[str, str, DimensionRisk, ScorecardEvidencePacket, tuple[WorkItem, ...]], ...]:
     dimension_lookup = {
         (scorecard.scorecard_name, dimension.name): dimension
         for scorecard in scorecards
         for dimension in scorecard.dimensions
     }
+    workstream_ids = _configured_workstream_ids(bundle, slice_contracts, programs_root=programs_root)
+    program_id = getattr(bundle, "program_id", None) or getattr(getattr(bundle, "program", None), "id", None)
+    ownership = {}
+    for scorecard in bundle.config.scorecards:
+        for dimension in scorecard.dimensions:
+            key = (scorecard.name, dimension.name)
+            if key not in workstream_ids:
+                continue
+            packet = scorecard_packets.get(scorecard.name, {}).get(dimension.name)
+            item_ids = set(getattr(packet, "item_ids", ()))
+            if packet is None and items and (getattr(dimension, "ado_filter", None) is not None or key in slice_contracts):
+                item_ids.update(item.id for item in assign_dimension_items(
+                    items, dimension, slice_contract=slice_contracts.get(key), ado_query_base_url=ado_query_base_url,
+                ).items)
+            ownership[key] = (workstream_ids[key], tuple(sorted(item_ids)))
     hidden_dimensions = _hidden_detail_dimensions(overrides_document)
     sections: list[tuple[str, str, DimensionRisk, ScorecardEvidencePacket, tuple[WorkItem, ...]]] = []
     for scorecard in bundle.config.scorecards:
@@ -144,7 +203,7 @@ def _iter_detail_sections(
         for dimension in scorecard.dimensions:
             if not _is_presented_scorecard_dimension(dimension):
                 continue
-            if (scorecard.name, dimension.name) in hidden_dimensions:
+            if not include_hidden and (scorecard.name, dimension.name) in hidden_dimensions:
                 continue
             section_id = _detail_section_id(scorecard.name, dimension.name)
             if section_id in overrides_document.removed_sections:
@@ -162,13 +221,14 @@ def _iter_detail_sections(
                 ado_query_base_url=ado_query_base_url,
             ).items
             sections.append(
-                (
+                _DetailSection((
                     scorecard.name,
                     section_id,
                     model,
                     packet,
                     matching_items,
-                )
+                ), workstream_id=workstream_ids.get((scorecard.name, dimension.name)), program_id=program_id,
+                    ownership=ownership)
             )
     if bundle.config.scorecard_sort != "fixed":
         sections.sort(key=lambda entry: -dimension_sort_rank(entry[2]))
@@ -230,13 +290,23 @@ def _resolve_workstream_blurb(
     packet: ScorecardEvidencePacket,
 ) -> str:
     if section_id not in workstream_blurbs:
-        return _normalize_workstream_blurb(model.summary)
+        return _normalize_workstream_blurb(getattr(model, "summary", ""))
     explicit_blurb = workstream_blurbs.get(section_id, "").strip()
     if explicit_blurb:
         return _normalize_workstream_blurb(explicit_blurb)
     if model.risk in {RiskLevel.LOW, RiskLevel.DONE}:
-        return f"{packet.total_items} items at {risk_label(model.risk)} - see ADO for current status."
+        return f"{getattr(packet, 'total_items', 0)} items at {risk_label(model.risk)} - see ADO for current status."
     return ""
+
+
+def _owner_display_name(alias: str | None, people: tuple[PersonDirectory, ...]) -> str:
+    if alias is None or not alias.strip():
+        return "Unknown"
+    key = alias.strip().casefold()
+    for person in people:
+        if person.alias.strip().casefold() == key and person.display_name and person.display_name.strip():
+            return person.display_name
+    return alias
 
 
 def _build_detail_workstream_data(
@@ -253,23 +323,49 @@ def _build_detail_workstream_data(
     continuity_packet_eta_label: Callable[[ScorecardEvidencePacket, str], str | None],
     eta_forecasts: dict[int, ETAForecast],
     source_footnotes: dict[str, str] | None = None,
+    overrides_document: OverridesDocument | None = None,
+    actions: tuple[ActionItem, ...] | None = None,
+    workstream_ids: dict[tuple[str, str], str] | None = None,
+    programs_root: Path = PROGRAMS_ROOT,
+    ownership: dict[tuple[str, str], tuple[str, tuple[int, ...]]] | None = None,
 ) -> tuple[WorkstreamData, ...]:
     workstreams: list[WorkstreamData] = []
     source_footnotes = source_footnotes or {}
-    for scorecard_name, section_id, model, packet, workstream_items in detail_sections:
+    workstream_ids = workstream_ids or {}
+    ownership = dict(ownership or {})
+    for section in detail_sections:
+        ownership.update(getattr(section, "ownership", {}))
+    if actions is None:
+        program_ids = {getattr(section, "program_id", None) for section in detail_sections}
+        actions = tuple(
+            action
+            for program_id in program_ids
+            if isinstance(program_id, str) and (programs_root / program_id).is_dir() and any(
+                getattr(section, "workstream_id", None) for section in detail_sections
+            )
+            for action in load_current_actions(program_id, programs_root=programs_root)
+        )
+    program_id = next((getattr(section, "program_id", None) for section in detail_sections
+                       if getattr(section, "program_id", None)), None)
+    if program_id is None:
+        program_id = next((action.program_id for action in actions if action.program_id), None)
+    people = load_program_knowledge(program_id, programs_root=programs_root).people_directory if program_id else ()
+    for section in detail_sections:
+        scorecard_name, section_id, model, packet, workstream_items = section
+        workstream_id = workstream_ids.get((scorecard_name, model.name)) or getattr(section, "workstream_id", None)
         citations = build_workstream_citations(workstream_items, evidence_by_item)
-        ado_query_url = packet.ado_query_url or None
+        ado_query_url = getattr(packet, "ado_query_url", None) or None
         if not citations and ado_query_url:
             citations = (
                 build_query_citation(
-                    title=model.display_name or model.name,
+                    title=getattr(model, "display_name", None) or model.name,
                     ado_url=ado_query_url,
                 ),
             )
         workstreams.append(
             WorkstreamData(
                 section_id=section_id,
-                title=(model.display_name or model.name).rstrip("*").strip(),
+                title=(getattr(model, "display_name", None) or model.name).rstrip("*").strip(),
                 blurb=_resolve_workstream_blurb(
                     section_id=section_id,
                     workstream_blurbs=workstream_blurbs,
@@ -283,27 +379,74 @@ def _build_detail_workstream_data(
                 review_state=review_lookup.get(f"ws:{section_id}", ReviewState.PENDING),
                 scorecard_name=scorecard_name,
                 risk=model.risk,
-                prior_risk=packet.prior_confirmed_risk,
-                derived_risk=model.derived_risk,
-                override_risk=model.override_risk,
+                prior_risk=getattr(packet, "prior_confirmed_risk", None),
+                derived_risk=getattr(model, "derived_risk", RiskLevel.UNKNOWN),
+                override_risk=getattr(model, "override_risk", None),
                 eta_label=_append_eta_forecast_annotation(
                     continuity_packet_eta_label(packet, "%m/%d"),
                     eta_forecasts.get(workstream_items[0].id) if workstream_items else None,
                 ),
-                summary=model.summary,
+                summary=getattr(model, "summary", ""),
                 ado_query_url=ado_query_url,
-                total_items=packet.total_items,
-                blocked_count=packet.blocked_count,
-                overdue_count=packet.overdue_count,
-                unowned_count=packet.unowned_count,
+                total_items=getattr(packet, "total_items", 0),
+                blocked_count=getattr(packet, "blocked_count", 0),
+                overdue_count=getattr(packet, "overdue_count", 0),
+                unowned_count=getattr(packet, "unowned_count", 0),
                 edit_path=f"narratives/issue_{issue_number:03d}/ws_{section_id}.md",
                 edit_line=1,
                 narrative_empty=section_id in workstream_blurbs and not workstream_blurbs.get(section_id, "").strip(),
-                note=model.note,
+                note=next((dimension.note for scorecard in (overrides_document.scorecards if overrides_document else ())
+                           for dimension in scorecard.dimensions if scorecard.name == scorecard_name and dimension.name == model.name),
+                          getattr(model, "note", None)),
                 source_footnote=source_footnotes.get(section_id),
+                workstream_id=workstream_id,
+                next_step=_next_step_for_dimension(
+                    workstream_id, packet, detail_sections, actions, workstream_ids, model.risk, ownership, people,
+                ),
             )
         )
     return tuple(workstreams)
+
+
+def _next_step_for_dimension(
+    workstream_id: str | None,
+    packet: ScorecardEvidencePacket,
+    sections: tuple,
+    actions: tuple[ActionItem, ...],
+    workstream_ids: dict[tuple[str, str], str],
+    risk: RiskLevel,
+    ownership: dict[tuple[str, str], tuple[str, tuple[int, ...]]] | None = None,
+    people: tuple[PersonDirectory, ...] = (),
+) -> str | None:
+    if risk != RiskLevel.HIGH:
+        return None
+    if workstream_id is None:
+        return "Unknown"
+    candidates = []
+    ownership = ownership or {}
+    for section in sections:
+        section_id = workstream_ids.get((section[0], section[2].name)) or getattr(section, "workstream_id", None)
+        if section_id == workstream_id:
+            candidates.append(((section[0], section[2].name), getattr(section[3], "item_ids", ()), section[3] is packet))
+    for key, (section_id, item_ids) in ownership.items():
+        if section_id == workstream_id and all(candidate[0] != key for candidate in candidates):
+            candidates.append((key, item_ids, False))
+    selected = []
+    for action in actions:
+        if action.workstream_id != workstream_id or action.status not in {ActionStatus.OPEN, ActionStatus.IN_PROGRESS} or not action.text.strip():
+            continue
+        if len(candidates) > 1:
+            matching = [
+                candidate for candidate in candidates
+                if set(action.linked_work_item_ids) & set(candidate[1])
+            ]
+            if len(matching) != 1 or not matching[0][2]:
+                continue
+        selected.append(action)
+    if not selected:
+        return "Unknown"
+    action = min(selected, key=lambda entry: (entry.due_date is None, entry.due_date or date.max, entry.id))
+    return f"{strip_internal_action_tag(action.text.strip())} (owner: {_owner_display_name(action.owner_alias, people)}; due: {format_date(action.due_date) if action.due_date is not None else 'Unknown'})"
 
 
 def _append_eta_forecast_annotation(base_label: str | None, forecast: ETAForecast | None) -> str | None:

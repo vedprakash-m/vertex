@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from src.core.archive_store import read_scorecard_history
-from src.core.models import EditionType
+from src.core.models import EditionType, RiskLevel
 from src.core.narrative_store import REMOVED_SECTION_MARKER, load_archived_narratives, load_narrative_seeding_state, load_narratives
 from src.core.narrative_store import NarrativeSeedingState
 from src.core.overrides_store import OverridesDocument, OverridesSeedingState
@@ -219,6 +219,7 @@ def build_continuation_contract(
         trusted_issue,
         reports_root=reports_root,
         archive_root=archive_root,
+        programs_root=programs_root,
     )
     inherited_section_ids = tuple(sorted(
         section_id
@@ -334,12 +335,14 @@ def load_inherited_section_ids(
     *,
     reports_root: Path,
     archive_root: Path,
+    programs_root: Path | None = None,
 ) -> tuple[str, ...]:
     inherited_sections, _source_path = _load_inherited_sections(
         edition_name,
         trusted_issue,
         reports_root=reports_root,
         archive_root=archive_root,
+        programs_root=programs_root,
     )
     return tuple(
         sorted(
@@ -368,6 +371,27 @@ def carried_forward_section_ids(
     return carried_forward
 
 
+def fill_empty_workstream_gaps(blurbs: dict[str, str], section_ids: set[str], *, carry_forward_prose: bool) -> None:
+    if not carry_forward_prose:
+        for section_id in section_ids:
+            if section_id != "exec_summary" and section_id not in blurbs:
+                blurbs[section_id] = ""
+
+
+def empty_workstream_data(
+    section_ids: set[str], existing: tuple[WorkstreamData, ...], issue: int,
+    risks: dict[str, RiskLevel], titles: dict[str, str],
+) -> tuple[WorkstreamData, ...]:
+    from src.core.models import ReviewState
+    known = {workstream.section_id for workstream in existing}
+    return tuple(WorkstreamData(
+        section_id=section_id, title=titles.get(section_id, section_id.replace("-", " ").title()),
+        blurb="", dependency_cascades=(), items=(), citations=(), review_state=ReviewState.PENDING,
+        risk=risks.get(section_id), narrative_empty=True,
+        edit_path=f"narratives/issue_{issue:03d}/ws_{section_id}.md", edit_line=1,
+    ) for section_id in sorted(section_ids - known - {"exec_summary"}))
+
+
 def build_bridge_section_roster_ids(
     *,
     edition_name: str,
@@ -378,12 +402,14 @@ def build_bridge_section_roster_ids(
     current_section_ids: set[str],
     loaded_narratives: dict[str, str],
     removed_section_ids: set[str],
+    programs_root: Path | None = None,
+    carry_forward_prose: bool = False,
 ) -> tuple[set[str], set[str]]:
     carried_forward_ids = carried_forward_section_ids(
         loaded_narratives,
         removed_section_ids=removed_section_ids,
     )
-    diagnostic_section_ids = set(current_section_ids) | carried_forward_ids
+    diagnostic_section_ids = (set(current_section_ids) | carried_forward_ids) - removed_section_ids
 
     if (
         edition_type != EditionType.DETAILED
@@ -399,12 +425,16 @@ def build_bridge_section_roster_ids(
             trusted_issue,
             reports_root=reports_root,
             archive_root=archive_root,
+            programs_root=programs_root,
         )
     )
     if not inherited_section_ids:
         return diagnostic_section_ids, diagnostic_section_ids
 
-    enforced_section_ids = (set(current_section_ids) & inherited_section_ids) | carried_forward_ids
+    enforced_section_ids = ((set(current_section_ids) & inherited_section_ids) | carried_forward_ids) - removed_section_ids
+    if not carry_forward_prose:
+        enforced_section_ids |= inherited_section_ids - removed_section_ids
+        diagnostic_section_ids |= inherited_section_ids - removed_section_ids
     return enforced_section_ids, diagnostic_section_ids
 
 
@@ -446,11 +476,12 @@ def _load_inherited_sections(
     *,
     reports_root: Path,
     archive_root: Path,
+    programs_root: Path | None = None,
 ) -> tuple[tuple[str, ...], str | None]:
-    archived = load_archived_narratives(edition_name, trusted_issue, archive_root=archive_root, reports_root=reports_root)
+    archived = load_archived_narratives(edition_name, trusted_issue, archive_root=archive_root, reports_root=reports_root, programs_root=programs_root)
     if archived:
         return tuple(sorted(archived)), "archive"
-    local = load_narratives(edition_name, trusted_issue, reports_root=reports_root)
+    local = load_narratives(edition_name, trusted_issue, reports_root=reports_root, programs_root=programs_root)
     if local:
         return tuple(sorted(local)), "program_local"
     return (), None

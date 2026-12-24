@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 from typing import Literal
@@ -78,6 +78,12 @@ class MilestoneSummaryRow:
     evidence_truth_level: str | None = None
     evidence_disputed: bool = False
     evidence_stale: bool = False
+    owner_alias: str | None = None
+    owner_name: str = "Unknown"
+    target_year: int | None = None
+    observed_completion_date: date | None = None
+    sentence: str = ""
+    completion_note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +222,10 @@ class WorkstreamData:
     note: str | None = None
     attached_charts: tuple[KustoSectionData, ...] = ()
     source_footnote: str | None = None
+    workstream_id: str | None = None
+    next_step: str | None = None
+    dimension_steps: dict[tuple[str, str], str] = field(default_factory=dict)
+    dimension_notes: dict[tuple[str, str], str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,6 +380,8 @@ class ContinuityChapterRowData:
     approach_text: str | None
     ado_work_item_id: int | None = None
     ado_url: str | None = None
+    next_step: str | None = None
+    note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

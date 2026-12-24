@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
+from src.core.fact_sor_state import load_fact_sor_state
 from src.core.models_v2 import ActionStatus
 from src.core.program_fact_store import (
     load_program_facts,
@@ -36,11 +38,14 @@ def evaluate_open_action_completeness_gate(*, program_id: str | None, programs_r
 
 
 def load_current_actions(program_id: str, *, programs_root: Path):
+    state = load_fact_sor_state(program_id, programs_root=programs_root)
+    state_kwargs: dict[str, Any] = {"sor_state": state} if state is not None else {}
     return project_action_items(
         load_program_facts(
             program_id,
             programs_root=programs_root,
             fact_types=("action.item",),
+            **state_kwargs,
         )
     )
 

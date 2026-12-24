@@ -263,6 +263,7 @@ class ReviewerSectionData:
     why_block: ReviewerWhyBlock | None = None
     item_ids: tuple[int, ...] = ()
     similarity_badge: ReviewerSimilarityBadge | None = None
+    item_rows: tuple[ReviewerDeltaRow, ...] = ()
 
     @property
     def reviewer_display(self) -> str:
