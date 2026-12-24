@@ -218,6 +218,51 @@ def test_transport_scope_clears_raw_payload() -> None:
     assert bridge.last_workiq_payload is None
 
 
+@pytest.mark.parametrize(("page_reasons", "expected"), [
+    ((("no_usable_record", 1), ("no_time", 1)), (("no_usable_record", 1), ("no_time", 1))),
+    (None, (("no_time", 2),)),
+])
+def test_calendar_page_discard_reasons_reach_user_receipt(monkeypatch, page_reasons, expected) -> None:
+    receipts = []
+    monkeypatch.setattr(gather, "_build_workiq_query_plans", lambda **_: (
+        WorkIQQueryPlan("meeting_series:fixture", "fixture", mcp_tool="calendar_gather"),))
+    page = SimpleNamespace(records=(), discarded_count=2)
+    if page_reasons is not None:
+        page.discard_reasons = page_reasons
+    monkeypatch.setattr(gather, "create_graph_calendar_client", lambda _: SimpleNamespace(
+        search_events=lambda **_: page))
+    class Bridge:
+        def probe(self): return AgencyCapabilities(available=True, has_workiq=True)
+    gather._build_workiq_signals(program=_program(), program_id="demo",
+        as_of=datetime(2026, 10, 24, tzinfo=timezone.utc), items=(), workstreams=(),
+        bridge=Bridge(), plan_receipt_sink=receipts)
+    receipt = next(row for row in receipts if row.status == "finished")
+    assert (receipt.received, receipt.kept, receipt.discarded) == (2, 0, 2)
+    assert receipt.discard_reasons == expected
+
+
+def test_calendar_discovery_loader_reasons_reach_user_receipt(monkeypatch, tmp_path) -> None:
+    from src.m365 import autonomous_registry_discovery as discovery
+    from src.m365.graph_calendar_client import CalendarEventPage
+    receipts = []
+    monkeypatch.setattr(discovery, "build_m365_discovery_queries", lambda **_: ("fixture",))
+    page = CalendarEventPage(records=(), next_cursor=None, source="workiq", discarded_count=2,
+        discard_reasons=(("no_usable_record", 1), ("no_time", 1)))
+    monkeypatch.setattr(discovery, "GraphCalendarClient", lambda _: SimpleNamespace(
+        search_events=lambda **_: page))
+    monkeypatch.setattr(discovery, "discover_thread_registry_artifacts", lambda **_: ((), None))
+    bridge = DeadlineBoundWorkIQBridge(object(), WorkIQRunBudget(10, 2400, clock=lambda: 0))
+    discovery.run_m365_discovery_pass(program_id="demo", as_of=datetime(2026, 10, 24, tzinfo=timezone.utc),
+        workstreams=(), bridge_client=bridge, topic_router=None, programs_root=tmp_path,
+        result_limit=50, plan_receipt_sink=receipts)
+    calendar = [row for row in receipts if row.query_name == "discovery:calendar" or
+                row.query_name.startswith("discovery:calendar:")]
+    assert len(calendar) == 2
+    for receipt in calendar:
+        assert (receipt.received, receipt.kept, receipt.discarded) == (2, 0, 2)
+        assert receipt.discard_reasons == (("no_usable_record", 1), ("no_time", 1))
+
+
 def test_calendar_transcript_uses_event_id_when_meeting_id_absent(monkeypatch) -> None:
     from src.m365.graph_calendar_client import CalendarEventPage, CalendarEventRecord
     seen = []

@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
 from src.core.exchange import refresh
 
@@ -123,6 +124,99 @@ def stage_answer(order: refresh.WorkOrder, ident: str, body: str, *, reviewed: b
 
 def fact(ident: str, claim: str, *, label: str = "confirmed", source: str = "source-one") -> str:
     return f"- [F:{ident}] 2026-12-23 | {label} | {claim} | source: {source}"
+
+
+def published_alpha_fact(tmp_path: Path) -> refresh.RefreshPaths:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    ident = "REQ-20261223-01"
+    request(root, ident, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage_answer(order, ident, "## 1. What changed?\nAlpha and Beta.\n"
+                 + fact("alpha-1", "The deployment finished.", source="https://dev.azure.com/example/1"))
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    return paths
+
+
+def test_checked_draft_marker_alone_uses_the_neighbouring_paragraph(tmp_path: Path, monkeypatch) -> None:
+    import cli
+    from src.commands import context_refresh
+
+    paths = published_alpha_fact(tmp_path)
+    monkeypatch.setattr(context_refresh, "_paths", lambda: paths)
+    examples = (
+        ("previous", "Earlier paragraph.\n\n\n<!-- fact: alpha-1 -->\n", 4, "Earlier paragraph."),
+        ("multi", "Earlier line one.\nEarlier line two.\n\n<!-- fact: alpha-1 -->\n", 4, "Earlier line one. Earlier line two."),
+        ("next", "<!-- fact: alpha-1 -->\n\n\nNext paragraph.\n", 1, "Next paragraph."),
+        ("alone", "<!-- fact: alpha-1 -->\n", 1, ""),
+    )
+    for name, text, line, expected in examples:
+        draft = tmp_path / f"{name}.md"
+        draft.write_text(text, encoding="utf-8")
+        result = CliRunner().invoke(cli.app, ["context", "refresh", "facts", "--program", "alpha", "--check", str(draft)])
+        assert result.exit_code == 0, result.output
+        assert "The deployment finished." in result.output
+        if expected:
+            assert f"{draft}:{line}: alpha-1: {expected}" in result.output
+        else:
+            assert f"{draft}:{line}: alpha-1: alpha-1 |" in result.output
+
+
+def test_checked_facts_refuse_invalid_program_before_reading_and_report_disabled(tmp_path: Path, monkeypatch) -> None:
+    import cli
+    from src.commands import context_refresh
+
+    paths = refresh.RefreshPaths(tmp_path / "state", tmp_path / "home")
+    monkeypatch.setattr(context_refresh, "_paths", lambda: paths)
+    runner = CliRunner()
+    with monkeypatch.context() as patch:
+        def refuse_read(*args, **kwargs):
+            raise AssertionError("invalid program must not read anything")
+
+        patch.setattr(Path, "read_text", refuse_read)
+        result = runner.invoke(cli.app, ["context", "refresh", "facts", "--program", "alpha-1",
+                                         "--check", str(tmp_path / "missing.md")])
+        assert result.exit_code == 1 and "Invalid program ID." in result.output
+    result = runner.invoke(cli.app, ["context", "refresh", "facts", "--program", "alpha"])
+    assert result.exit_code == 3 and "disabled: Exchange disabled." in result.output
+
+
+def test_checked_facts_report_unreadable_draft_and_unavailable_index(tmp_path: Path, monkeypatch) -> None:
+    import cli
+    from src.commands import context_refresh
+
+    paths, _ = setup_exchange(tmp_path)
+    monkeypatch.setattr(context_refresh, "_paths", lambda: paths)
+    runner = CliRunner()
+    draft = tmp_path / "draft.md"
+    draft.write_bytes(b"\xff")
+    args = ["context", "refresh", "facts", "--program", "alpha", "--check", str(draft)]
+    result = runner.invoke(cli.app, args)
+    assert result.exit_code == 1 and "Draft cannot be read:" in result.output
+    assert "draft.md" in result.output
+    draft.write_text("A readable draft.", encoding="utf-8")
+    with monkeypatch.context() as patch:
+        original = Path.read_text
+
+        def denied(path: Path, *args, **kwargs):
+            if path == draft:
+                raise PermissionError("draft unavailable")
+            return original(path, *args, **kwargs)
+
+        patch.setattr(Path, "read_text", denied)
+        result = runner.invoke(cli.app, args)
+        assert result.exit_code == 1 and "Draft cannot be read:" in result.output
+    with monkeypatch.context() as patch:
+        original = Path.glob
+
+        def denied(path: Path, pattern: str, **kwargs):
+            if path == paths.state_dir and pattern == "facts.damaged-*.json":
+                raise PermissionError("index unavailable")
+            return original(path, pattern, **kwargs)
+
+        patch.setattr(Path, "glob", denied)
+        result = runner.invoke(cli.app, ["context", "refresh", "facts", "--program", "alpha"])
+        assert result.exit_code == 4 and "The fact index cannot be read." in result.output
 
 
 def test_checked_facts_list_and_draft_citations_are_read_only(tmp_path: Path) -> None:

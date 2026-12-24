@@ -48,6 +48,28 @@ def test_facts_route_outputs_checked_citations_and_refusals(monkeypatch, tmp_pat
     assert "draft.md:3" in result.output and "missing fact" in result.output
 
 
+def test_facts_route_lists_real_checked_fields_and_reports_no_accepted_citations(monkeypatch, tmp_path: Path) -> None:
+    import cli
+    from tests.unit.test_exchange_refresh import published_alpha_fact
+
+    paths = published_alpha_fact(tmp_path)
+    monkeypatch.setattr(context_refresh, "_paths", lambda: paths)
+    runner = CliRunner()
+    result = runner.invoke(cli.app, ["context", "refresh", "facts", "--program", "alpha"])
+    assert result.exit_code == 0
+    assert "alpha-1 | 2026-12-23 | confirmed | The deployment finished. | source: https://dev.azure.com/example/1" in result.output
+    blank = tmp_path / "blank.md"
+    blank.write_text("No citation here.\n", encoding="utf-8")
+    missing = tmp_path / "missing.md"
+    missing.write_text("Not supported. <!-- fact: alpha-9 -->\n", encoding="utf-8")
+    result = runner.invoke(cli.app, ["context", "refresh", "facts", "--program", "alpha",
+                                     "--check", str(blank), str(missing)])
+    assert result.exit_code == 1
+    assert f"{blank}: no checked citations found" in result.output
+    assert f"{missing}: no checked citations found" in result.output
+    assert "alpha-9: missing fact" in result.output
+
+
 def test_notice_wraps_and_never_changes_result(monkeypatch) -> None:
     calls = []
     monkeypatch.setattr(context_refresh, "notify_open_requests", lambda: calls.append(1))
