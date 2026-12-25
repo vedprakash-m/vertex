@@ -434,15 +434,14 @@ def run_background_synthesis(
         return False
 
     from src.ai.synthesizer import SynthesizerError
-    from src.commands.synthesize import synthesize_workstream
+    from src.commands.synthesize import synthesize_workstream_internal
 
     try:
-        synthesize_workstream(
+        synthesize_workstream_internal(
             workstream_id=workstream_id,
             program_id=program_id,
-            reviewer="system",
             programs_root=programs_root,
-            now_provider=lambda: as_of,
+            as_of=as_of,
         )
     except SynthesizerError:
         return False

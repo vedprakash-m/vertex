@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timezone
 from enum import StrEnum
@@ -12,7 +12,7 @@ from pathlib import Path
 import random
 import sqlite3
 import time
-from typing import Any, Iterator, Literal, TypedDict
+from typing import Any, Iterable, Iterator, Literal, TypedDict
 from uuid import uuid4
 
 from src.core._db import database_read_snapshot_path, open_program_db
@@ -73,6 +73,8 @@ from src.core.fact_db_root import _resolve_fact_db_root
 
 
 _LOG = logging.getLogger(__name__)
+_FACT_BATCH_SIZE = 512
+_FACT_BATCH_YIELD_SECONDS = 0.3
 
 
 class FactReviewState(StrEnum):
@@ -1311,9 +1313,16 @@ def persist_program_fact_snapshot(
     gather_run_id: str | None = None,
     home_root: Path | None = None,
     db_root: Path | None = None,
+    batch: bool = False,
 ) -> tuple[ProgramFactWriteResult, ...]:
     store = ProgramFactStore(snapshot.program_id, home_root=home_root, db_root=db_root)
     write_recorded_at = recorded_at or snapshot.as_of
+    if batch:
+        return store.append_facts(
+            (_snapshot_fact_input(fact, accepted_by) for fact in snapshot.facts),
+            recorded_at=write_recorded_at,
+            exclude_human_history=True,
+        )
     prior_revisions = store.list_accepted_revisions(
         tuple(fact.fact_id for fact in snapshot.facts),
         as_of=write_recorded_at,
@@ -1336,30 +1345,31 @@ def persist_program_fact_snapshot(
             )
         ):
             continue
-        results.append(store.append_fact(
-            ProgramFactInput(
-                fact_type=fact.fact_type,
-                entity_refs=fact.entity_refs,
-                payload=fact.payload,
-                scope=fact.scope,
-                source_signal_ids=fact.source_signal_ids,
-                confidence=fact.confidence,
-                precedence=fact.precedence,
-                review_state=fact.review_state,
-                lifecycle_state=fact.lifecycle_state,
-                valid_from=fact.valid_from,
-                valid_until=fact.valid_until,
-                projection_history=fact.projection_history,
-                natural_key=fact.natural_key,
-                created_by=fact.created_by,
-                privacy_classification=fact.privacy_classification,
-                accepted_by=accepted_by if accepted_by is not None else fact.accepted_by,
-                write_authority=fact.write_authority,
-                gather_run_id=fact.gather_run_id,
-            ),
-            recorded_at=write_recorded_at,
-        ))
+        results.append(store.append_fact(_snapshot_fact_input(fact, accepted_by), recorded_at=write_recorded_at))
     return tuple(results)
+
+
+def _snapshot_fact_input(fact: ProgramFactRevision, accepted_by: str | None) -> ProgramFactInput:
+    return ProgramFactInput(
+        fact_type=fact.fact_type,
+        entity_refs=fact.entity_refs,
+        payload=fact.payload,
+        scope=fact.scope,
+        source_signal_ids=fact.source_signal_ids,
+        confidence=fact.confidence,
+        precedence=fact.precedence,
+        review_state=fact.review_state,
+        lifecycle_state=fact.lifecycle_state,
+        valid_from=fact.valid_from,
+        valid_until=fact.valid_until,
+        projection_history=fact.projection_history,
+        natural_key=fact.natural_key,
+        created_by=fact.created_by,
+        privacy_classification=fact.privacy_classification,
+        accepted_by=accepted_by if accepted_by is not None else fact.accepted_by,
+        write_authority=fact.write_authority,
+        gather_run_id=fact.gather_run_id,
+    )
 
 
 class ProgramFactStore:
@@ -1397,6 +1407,112 @@ class ProgramFactStore:
         recorded_at: datetime | None = None,
         committed_gather_run_ids: frozenset[str] | None = None,
     ) -> ProgramFactWriteResult:
+        return self._append_fact_on_connection(
+            None, fact, recorded_at=recorded_at, committed_gather_run_ids=committed_gather_run_ids,
+        )
+
+    def append_facts(
+        self,
+        facts: Iterable[ProgramFactInput],
+        *,
+        recorded_at: datetime | None = None,
+        committed_gather_run_ids: frozenset[str] | None = None,
+        exclude_human_history: bool = False,
+    ) -> tuple[ProgramFactWriteResult, ...]:
+        facts = tuple(facts)
+        if not facts:
+            return ()
+        if not self._program_id:
+            raise ValueError("program_id must not be empty")
+        results: list[ProgramFactWriteResult] = []
+        for offset in range(0, len(facts), _FACT_BATCH_SIZE):
+            if offset:
+                time.sleep(_FACT_BATCH_YIELD_SECONDS)
+            part = facts[offset:offset + _FACT_BATCH_SIZE]
+            with self._batch_connection(initialize_schema=offset == 0) as connection:
+                excluded = (
+                    self._human_history_exclusions(connection, part)
+                    if exclude_human_history else set()
+                )
+                for fact in part:
+                    if exclude_human_history and self._input_natural_key(fact) in excluded:
+                        continue
+                    results.append(self._append_fact_on_connection(
+                        connection, fact, recorded_at=recorded_at,
+                        committed_gather_run_ids=committed_gather_run_ids,
+                    ))
+        return tuple(results)
+
+    @contextmanager
+    def _batch_connection(self, *, initialize_schema: bool = True) -> Iterator[sqlite3.Connection]:
+        retry_deadline = time.monotonic() + 15  # Three prior five-second SQLite attempts.
+        while True:
+            with ExitStack() as stack:
+                try:
+                    stack.enter_context(cooperative_capture_fence(self._db_path))
+                    # Do not wait for a competing SQLite writer under the capture fence.
+                    connection = stack.enter_context(closing(open_program_db(
+                        self._db_path, durability="strict", busy_timeout_ms=0,
+                    ).connection))
+                    if initialize_schema:
+                        self._initialize_schema(connection)
+                        initialize_schema = False
+                    stack.enter_context(connection)
+                    connection.execute("BEGIN IMMEDIATE")
+                except ConfigError as error:
+                    if "Capture fence unavailable" not in str(error) or time.monotonic() >= retry_deadline:
+                        raise
+                except sqlite3.OperationalError as error:
+                    if not any(word in str(error).lower() for word in ("locked", "busy")) or time.monotonic() >= retry_deadline:
+                        raise
+                else:
+                    connection.execute("PRAGMA busy_timeout = 5000")
+                    yield connection
+                    return
+            time.sleep(0.05)
+
+    def _input_natural_key(self, fact: ProgramFactInput) -> str:
+        return fact.natural_key or build_natural_key(
+            fact.fact_type, entity_refs=fact.entity_refs, scope=fact.scope,
+        )
+
+    def _human_history_exclusions(
+        self, connection: sqlite3.Connection, facts: tuple[ProgramFactInput, ...],
+    ) -> set[str]:
+        keys = tuple(dict.fromkeys(self._input_natural_key(fact) for fact in facts))
+        excluded: set[str] = set()
+        for offset in range(0, len(keys), 400):
+            chunk = keys[offset:offset + 400]
+            placeholders = ", ".join("?" for _ in chunk)
+            rows = connection.execute(
+                f"""SELECT current.natural_key, current.projection_history_json
+                    FROM program_fact_revisions AS current INDEXED BY idx_program_fact_current
+                    WHERE current.program_id = ? AND current.natural_key IN ({placeholders})
+                      AND current.review_state = ? AND current.superseded_at IS NULL
+                      AND current.created_by = 'operator.human_evidence'
+                      AND current.revision_id = (
+                          SELECT prior.revision_id FROM program_fact_revisions AS prior
+                          INDEXED BY idx_program_fact_current
+                          WHERE prior.program_id = current.program_id AND prior.natural_key = current.natural_key
+                            AND prior.review_state = current.review_state AND prior.superseded_at IS NULL
+                          ORDER BY prior.recorded_at DESC, prior.rowid DESC LIMIT 1
+                      )""",
+                (self._program_id, *chunk, FactReviewState.ACCEPTED.value),
+            )
+            for row in rows:
+                if any(entry.get("disposition") in {"historical_unvalidated", "historical_cancelled"}
+                       for entry in _loads_json_list_of_objects(row["projection_history_json"])):
+                    excluded.add(row["natural_key"])
+        return excluded
+
+    def _append_fact_on_connection(
+        self,
+        connection: sqlite3.Connection | None,
+        fact: ProgramFactInput,
+        *,
+        recorded_at: datetime | None = None,
+        committed_gather_run_ids: frozenset[str] | None = None,
+    ) -> ProgramFactWriteResult:
         if not self._program_id:
             raise ValueError("program_id must not be empty")
         if not fact.fact_type.strip():
@@ -1413,7 +1529,8 @@ class ProgramFactStore:
             raise ValueError("natural_key must not be empty")
 
         recorded_at_value = recorded_at or datetime.now(timezone.utc)
-        with self._connect() as connection:
+        batch = connection is not None
+        with nullcontext(connection) if connection is not None else self._connect() as connection:
             # W2-6 / G-lineage: idempotency gate — if a non-superseded revision
             # for this domain_event_id already exists, return noop to prevent
             # duplicate facts on replay or at-least-once bridge re-delivery.
@@ -1430,7 +1547,7 @@ class ProgramFactStore:
                     return ProgramFactWriteResult(
                         revision=self._row_to_revision(existing_for_event), action="noop"
                     )
-            active_revision = self._load_active_revision(connection, natural_key)
+            active_revision = self._load_active_revision(connection, natural_key, batch=batch)
             if active_revision is None:
                 revision = self._insert_revision(
                     connection,
@@ -2123,9 +2240,12 @@ class ProgramFactStore:
         self,
         connection: sqlite3.Connection,
         natural_key: str,
+        *,
+        batch: bool,
     ) -> ProgramFactRevision | None:
+        index = "INDEXED BY idx_program_fact_current" if batch else ""
         row = connection.execute(
-            """
+            f"""
             SELECT revision_id, fact_id, program_id, natural_key, fact_type, scope,
                    entity_refs_json, payload_json, source_signal_ids_json, confidence,
                    precedence, review_state, lifecycle_state, valid_from, valid_until,
@@ -2136,12 +2256,12 @@ class ProgramFactStore:
                    source_document_key, source_hash, evidence_ref,
                    approval_event_id, source_event_id, projector_version, extractor_version,
                    redaction_status, retention_class, gather_run_id
-            FROM program_fact_revisions
+            FROM program_fact_revisions {index}
             WHERE program_id = ?
               AND natural_key = ?
               AND review_state = ?
               AND superseded_at IS NULL
-            ORDER BY recorded_at DESC
+            ORDER BY recorded_at DESC, rowid DESC
             LIMIT 1
             """,
             (self._program_id, natural_key, FactReviewState.ACCEPTED.value),

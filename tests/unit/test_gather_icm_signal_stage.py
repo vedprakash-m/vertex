@@ -214,7 +214,10 @@ _PAYLOAD_SENTINEL = "synthetic-payload-private-value"
 
 @pytest.fixture
 def icm_fallback_context(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
+    from tests.support.gather_config_fixture import seed_gather_program
+
     root = tmp_path / "programs"
+    seed_gather_program(root, _PROGRAM_ID)
     monkeypatch.setenv("VERTEX_DB_PATH", str(tmp_path / "db"))
     program = replace(
         _program(icm_incidents_url="https://icm.example.test/incidents"),

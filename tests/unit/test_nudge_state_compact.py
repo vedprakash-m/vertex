@@ -29,7 +29,7 @@ def test_compact_payload_removes_legacy_numeric_keys_and_preserves_prefixed_entr
             "901001": "2026-05-18T12:30:00+00:00",
             "item:901001": "2026-05-18T12:29:00+00:00",
             "freshness:901001": "2026-05-18T12:28:00+00:00",
-            "owner:priya@example.com": "2026-05-18T12:32:00+00:00",
+            "owner:rowan@example.com": "2026-05-18T12:32:00+00:00",
         }
     )
 
@@ -38,7 +38,7 @@ def test_compact_payload_removes_legacy_numeric_keys_and_preserves_prefixed_entr
     assert compacted["schema_version"] == NUDGE_STATE_SCHEMA_VERSION
     assert compacted["item:901001"] == "2026-05-18T12:29:00+00:00"
     assert compacted["freshness:901001"] == "2026-05-18T12:28:00+00:00"
-    assert compacted["owner:priya@example.com"] == "2026-05-18T12:32:00+00:00"
+    assert compacted["owner:rowan@example.com"] == "2026-05-18T12:32:00+00:00"
 
 
 def test_compact_state_file_materializes_prefixed_entries_before_removing_legacy_key(tmp_path: Path) -> None:

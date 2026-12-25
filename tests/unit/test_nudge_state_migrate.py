@@ -29,7 +29,7 @@ def test_migrate_payload_rewrites_legacy_numeric_keys_to_prefixed_namespaces() -
             "901001": "2026-05-18T12:30:00+00:00",
             "item:901002": "2026-05-18T12:31:00+00:00",
             "freshness:901001": "2026-05-18T12:29:00+00:00",
-            "owner:priya@example.com": "2026-05-18T12:32:00+00:00",
+            "owner:rowan@example.com": "2026-05-18T12:32:00+00:00",
         }
     )
 
@@ -39,7 +39,7 @@ def test_migrate_payload_rewrites_legacy_numeric_keys_to_prefixed_namespaces() -
     assert migrated["item:901001"] == "2026-05-18T12:30:00+00:00"
     assert migrated["freshness:901001"] == "2026-05-18T12:29:00+00:00"
     assert migrated["item:901002"] == "2026-05-18T12:31:00+00:00"
-    assert migrated["owner:priya@example.com"] == "2026-05-18T12:32:00+00:00"
+    assert migrated["owner:rowan@example.com"] == "2026-05-18T12:32:00+00:00"
 
 
 def test_migrate_state_file_writes_dual_prefixed_keys_and_removes_legacy_key(tmp_path: Path) -> None:

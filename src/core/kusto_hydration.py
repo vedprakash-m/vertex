@@ -4,10 +4,11 @@ import asyncio
 import concurrent.futures
 import operator as _operator
 import threading
+import time as monotonic_time
 from dataclasses import dataclass, fields
 from datetime import date, datetime, time, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from src.core.config_loader import PROGRAMS_ROOT
 from src.core.exceptions import AuthError, ConfigError, QueryError
@@ -47,12 +48,25 @@ class _QueryExecution:
     schema: KustoResultSchema | None = None
     retryable: bool = True
     failure_category: FailureCategory | None = None
+    not_started: bool = False
+
+
+@dataclass(slots=True)
+class _QueryTiming:
+    submitted: float
+    started: float | None = None
+    completion: tuple[float, _QueryExecution | BaseException] | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class _DeclaredKustoResultSet(KustoResultSet):
     freshness_warning: str | None = None
     admitted_rows: tuple[dict[str, Any], ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class KustoNotStartedError(IntegrationError):
+    outcome: Literal["not_started"] = "not_started"
 
 
 class KustoCancellationToken:
@@ -200,8 +214,9 @@ class KustoHydrationProvider:
             execution = executions[registration.ref_id]
             if execution.error is not None:
                 failed_ref_ids.append((registration.ref_id, registration.ref_kind))
+                error_type = KustoNotStartedError if execution.not_started else IntegrationError
                 errors.append(
-                    IntegrationError(
+                    error_type(
                         source="kusto",
                         stage="hydration",
                         retryable=execution.retryable,
@@ -405,12 +420,8 @@ class KustoHydrationProvider:
         no cross-cancellation -- one query's failure or timeout never
         affects any other query's independent execution or result.
 
-        Each future is awaited individually with its own
-        ``per_query_timeout_seconds`` budget (not a shared/global timeout via
-        ``as_completed`` -- that would only ever observe already-finished
-        futures and enforce nothing). All queries still run concurrently in
-        the pool regardless of the order their results are collected in, so
-        one slow query does not add to another's wait. On timeout the
+        Worker start/finish times enforce deadlines independently of the
+        registration order and queued work has a bounded start deadline. On timeout the
         executor is shut down without waiting (matching
         ``channel_execution_policy.run_under_channel_budget``'s documented
         thread-abandonment trade-off) so a hung query cannot block the
@@ -421,45 +432,110 @@ class KustoHydrationProvider:
             return executions
         max_workers = min(config.max_concurrency, len(runnable))
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="kusto-query")
-        future_to_ref_id: dict[concurrent.futures.Future[_QueryExecution], str] = {}
-        future_to_token: dict[concurrent.futures.Future[_QueryExecution], KustoCancellationToken] = {}
+        future_to_ref_id: dict[concurrent.futures.Future[None], str] = {}
+        future_to_token: dict[concurrent.futures.Future[None], KustoCancellationToken] = {}
+        timings: dict[concurrent.futures.Future[None], _QueryTiming] = {}
+        timing_condition = threading.Condition()
+
+        def run_timed(
+            registration: ChannelRegistration, query: KustoQuery, token: KustoCancellationToken,
+            timing: _QueryTiming,
+        ) -> None:
+            with timing_condition:
+                now = monotonic_time.monotonic()
+                if token.cancelled or now - timing.submitted >= config.per_query_timeout_seconds:
+                    timing.completion = now, self._not_started_execution(registration.ref_id, config)
+                    timing_condition.notify_all()
+                    return
+                timing.started = now
+                timing_condition.notify_all()
+            try:
+                outcome: _QueryExecution | BaseException = self._run_one(
+                    registration, query, program_id, config, token,
+                )
+            except BaseException as error:
+                outcome = error
+            timing.completion = monotonic_time.monotonic(), outcome
+            with timing_condition:
+                timing_condition.notify_all()
+
         for registration, query in runnable:
             token = KustoCancellationToken()
+            timing = _QueryTiming(monotonic_time.monotonic())
             future = executor.submit(
-                self._run_one,
+                run_timed,
                 registration,
                 query,
-                program_id,
-                config,
                 token,
+                timing,
             )
             future_to_ref_id[future] = registration.ref_id
             future_to_token[future] = token
+            timings[future] = timing
         try:
-            for future, ref_id in future_to_ref_id.items():
-                try:
-                    executions[ref_id] = future.result(timeout=config.per_query_timeout_seconds)
-                except concurrent.futures.CancelledError as error:
+            pending = dict(future_to_ref_id)
+            while pending:
+                for future, ref_id in tuple(pending.items()):
                     token = future_to_token[future]
-                    token.cancel()
-                    executions[ref_id] = _failed_query_execution(
-                        ref_id,
-                        error,
-                        cancellation=token,
-                    )
-                except concurrent.futures.TimeoutError:
-                    token = future_to_token[future]
-                    token.cancel()
-                    cancellation_completed = future.cancel()
-                    executions[ref_id] = self._timeout_execution(
-                        ref_id,
-                        config,
-                        token,
-                        cancellation_incomplete=not cancellation_completed,
-                    )
+                    timing = timings[future]
+                    with timing_condition:
+                        now = monotonic_time.monotonic()
+                        completion = timing.completion
+                        start = timing.started if timing.started is not None else timing.submitted
+                        deadline = start + config.per_query_timeout_seconds
+                        if completion is not None:
+                            finished, outcome = completion
+                            if timing.started is not None and finished > deadline:
+                                token.cancel()
+                                executions[ref_id] = self._timeout_execution(
+                                    ref_id, config, token, cancellation_incomplete=False, completed_late=True,
+                                )
+                            elif isinstance(outcome, BaseException):
+                                raise outcome
+                            else:
+                                executions[ref_id] = outcome
+                            del pending[future]
+                        elif future.cancelled():
+                            token.cancel()
+                            executions[ref_id] = _failed_query_execution(
+                                ref_id, concurrent.futures.CancelledError(), cancellation=token,
+                            )
+                            del pending[future]
+                        elif now >= deadline:
+                            token.cancel()
+                            if timing.started is None:
+                                future.cancel()
+                                executions[ref_id] = self._not_started_execution(ref_id, config)
+                            else:
+                                cancellation_completed = future.cancel()
+                                executions[ref_id] = self._timeout_execution(
+                                    ref_id, config, token, cancellation_incomplete=not cancellation_completed,
+                                )
+                            del pending[future]
+                if pending:
+                    with timing_condition:
+                        deadlines = []
+                        for future in pending:
+                            timing = timings[future]
+                            start = timing.started if timing.started is not None else timing.submitted
+                            deadlines.append(start + config.per_query_timeout_seconds)
+                        remaining = min(deadlines) - monotonic_time.monotonic()
+                        if remaining > 0:
+                            timing_condition.wait(timeout=min(remaining, 0.05))
         finally:
             executor.shutdown(wait=False, cancel_futures=True)
-        return executions
+        return {ref_id: executions[ref_id] for ref_id in future_to_ref_id.values()}
+
+    @staticmethod
+    def _not_started_execution(ref_id: str, config: KustoHydrationConfig) -> _QueryExecution:
+        return _QueryExecution(
+            rows=None,
+            error=f"Kusto query '{ref_id}' was not started within its {config.per_query_timeout_seconds}s local queue budget.",
+            timed_out=True,
+            not_started=True,
+            retryable=False,
+            failure_category=FailureCategory.QUERY_TIMEOUT,
+        )
 
     @staticmethod
     def _timeout_execution(
@@ -467,11 +543,13 @@ class KustoHydrationProvider:
         config: KustoHydrationConfig,
         token: KustoCancellationToken,
         cancellation_incomplete: bool,
+        completed_late: bool = False,
     ) -> _QueryExecution:
         cancellation_status = (
+            "worker finished after its deadline."
+            if completed_late else
             "cancellation incomplete; subsequent sequential queries will not be started."
-            if cancellation_incomplete
-            else "local future cancellation completed."
+            if cancellation_incomplete else "local future cancellation completed."
         )
         return _QueryExecution(
             rows=None,

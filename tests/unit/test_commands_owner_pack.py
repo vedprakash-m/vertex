@@ -81,7 +81,7 @@ def test_owner_pack_cli_writes_markdown_packet(tmp_path: Path, monkeypatch) -> N
             text="Need decision on rollout timing.",
             entity_refs=("WI:1001",),
             ask_date=date(2026, 5, 13),
-            owner_alias="priya",
+            owner_alias="rowan",
         ),
         programs_root=programs_root,
     )
@@ -91,7 +91,7 @@ def test_owner_pack_cli_writes_markdown_packet(tmp_path: Path, monkeypatch) -> N
             id="action-1",
             program_id="demo",
             text="Follow up on rollout timing.",
-            owner_alias="priya",
+            owner_alias="rowan",
             due_date=date(2026, 5, 16),
             status=ActionStatus.OPEN,
             source_signal_id=None,
@@ -113,7 +113,7 @@ def test_owner_pack_cli_writes_markdown_packet(tmp_path: Path, monkeypatch) -> N
             TrajectoryPoint(
                 date=date(2026, 5, 16),
                 state="Active",
-                assigned_to="priya@example.com",
+                assigned_to="rowan@example.com",
                 target_date=date(2026, 6, 1),
                 risk_level=RiskLevel.HIGH,
                 area_path="One\\Demo\\WS",
@@ -132,7 +132,7 @@ def test_owner_pack_cli_writes_markdown_packet(tmp_path: Path, monkeypatch) -> N
                 probability=RiskProbability.LIKELY,
                 impact=RiskImpact.HIGH,
                 category=RiskCategory.DEPENDENCY,
-                owner_alias="priya",
+                owner_alias="rowan",
                 mitigation_plan="Escalate dependency review in next sync.",
                 mitigation_due_date=date(2026, 5, 18),
                 linked_workstream_ids=("ws_demo",),
@@ -161,7 +161,7 @@ def test_owner_pack_cli_writes_markdown_packet(tmp_path: Path, monkeypatch) -> N
                 status=AssumptionStatus.UNVALIDATED,
                 linked_risk_id="risk-1",
                 linked_milestone_id="m1",
-                owner_alias="priya",
+                owner_alias="rowan",
                 identified_date=date(2026, 5, 13),
                 entity_refs=("WI:1001",),
             ),
@@ -239,7 +239,7 @@ def test_owner_pack_cli_writes_markdown_packet(tmp_path: Path, monkeypatch) -> N
             TrajectoryPoint(
                 date=date(2026, 5, 18),
                 state="Resolved",
-                assigned_to="priya@example.com",
+                assigned_to="rowan@example.com",
                 target_date=date(2026, 5, 12),
                 risk_level=RiskLevel.LOW,
                 area_path="One\\Demo\\WS",
@@ -248,9 +248,9 @@ def test_owner_pack_cli_writes_markdown_packet(tmp_path: Path, monkeypatch) -> N
         programs_root=programs_root,
     )
 
-    result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "priya"])
+    result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "rowan"])
 
-    output_path = (tmp_path / "programs" / "acme" / "publications") / "demo" / "owner_packs" / "priya.md"
+    output_path = (tmp_path / "programs" / "acme" / "publications") / "demo" / "owner_packs" / "rowan.md"
     assert result.exit_code == 0
     assert output_path.exists()
     content = output_path.read_text(encoding="utf-8")
@@ -273,7 +273,7 @@ def test_owner_pack_cli_writes_markdown_packet(tmp_path: Path, monkeypatch) -> N
     assert "candidate for resolution" in content
     assert "## Open Assumptions" in content
     assert "Shared dependency will commit by the next sync." in content
-    assert "overdue | due 2026-05-01 | owner priya" in content
+    assert "overdue | due 2026-05-01 | owner rowan" in content
     assert "method Dependency owner confirms target date | milestone m1 | risk risk-1" in content
     assert "## Proposed ADO Updates" in content
     assert "Need decision on rollout timing." in content
@@ -296,7 +296,7 @@ def test_owner_pack_cli_scopes_raci_accountable_workstream(tmp_path: Path, monke
                         "pm_owner": "alex",
                         "eng_owner": "sam",
                         "raci": {
-                            "accountable": "priya",
+                            "accountable": "rowan",
                             "responsible": ["alex"],
                             "consulted": [],
                             "informed": [],
@@ -351,9 +351,9 @@ def test_owner_pack_cli_scopes_raci_accountable_workstream(tmp_path: Path, monke
         lambda program_id, as_of, programs_root, owner_alias: _empty_vitality_artifacts(),
     )
 
-    result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "priya"])
+    result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "rowan"])
 
-    output_path = (tmp_path / "programs" / "acme" / "publications") / "demo" / "owner_packs" / "priya.md"
+    output_path = (tmp_path / "programs" / "acme" / "publications") / "demo" / "owner_packs" / "rowan.md"
     assert result.exit_code == 0
     assert output_path.exists()
     content = output_path.read_text(encoding="utf-8")
@@ -374,7 +374,7 @@ def test_enrich_milestone_contributions_reads_sqlite_backed_completion_history(t
         TrajectoryPoint(
             date=date(2026, 5, 18),
             state="Resolved",
-            assigned_to="priya@example.com",
+            assigned_to="rowan@example.com",
             target_date=date(2026, 5, 12),
             risk_level=RiskLevel.LOW,
             area_path="One\\Demo\\WS",
@@ -420,25 +420,25 @@ def test_owner_pack_cli_supports_json_and_csv(tmp_path: Path, monkeypatch) -> No
         lambda program_id, as_of, programs_root, owner_alias: _vitality_artifacts(),
     )
 
-    json_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "priya", "--format", "json"])
+    json_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "rowan", "--format", "json"])
 
     assert json_result.exit_code == 0
     payload = json.loads(json_result.stdout)
     assert payload["program_id"] == "demo"
-    assert payload["owner_alias"] == "priya"
+    assert payload["owner_alias"] == "rowan"
     assert payload["ado_calls"] == 3
     assert payload["counts"]["items"] == 1
     assert payload["counts"]["telemetry"] == 0
     assert payload["items"][0]["id"] == 1001
     assert payload["telemetry_summary"] is None
-    assert payload["output_path"].endswith("priya.md")
+    assert payload["output_path"].endswith("rowan.md")
 
-    csv_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "priya", "--format", "csv"])
+    csv_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "rowan", "--format", "csv"])
 
     assert csv_result.exit_code == 0
     lines = csv_result.stdout.strip().splitlines()
     assert lines[0] == "entry_type,program_id,owner_alias,output_path,ado_calls,ref_id,item_id,title_or_text,status,risk_level,target_date,due_date,detail"
-    assert any("summary,demo,priya," in line for line in lines[1:])
+    assert any("summary,demo,rowan," in line for line in lines[1:])
     assert any(",1001,1001,High risk delivery,Active,high,2026-06-01," in line for line in lines[1:])
 
 
@@ -448,7 +448,7 @@ def test_owner_pack_cli_surfaces_owner_calibration_profile(tmp_path: Path, monke
     refresh_forecast_calibration(
         "demo",
         workstream_rows=(),
-        dri_rows=(CalibrationRollup(subject_id="priya", met=3, contradicted=1, stale=1),),
+        dri_rows=(CalibrationRollup(subject_id="rowan", met=3, contradicted=1, stale=1),),
         as_of=datetime(2026, 5, 20, 18, 0, tzinfo=timezone.utc),
         programs_root=programs_root,
     )
@@ -468,25 +468,25 @@ def test_owner_pack_cli_surfaces_owner_calibration_profile(tmp_path: Path, monke
         lambda program_id, as_of, programs_root, owner_alias: _empty_vitality_artifacts(),
     )
 
-    result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "priya"])
+    result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "rowan"])
 
     assert result.exit_code == 0
-    content = ((tmp_path / "programs" / "acme" / "publications") / "demo" / "owner_packs" / "priya.md").read_text(encoding="utf-8")
+    content = ((tmp_path / "programs" / "acme" / "publications") / "demo" / "owner_packs" / "rowan.md").read_text(encoding="utf-8")
     assert "## Calibration Profile" in content
-    assert "priya: 60% met (3/5) | 1 contradicted | 1 stale | slip modifier +0.10" in content
+    assert "rowan: 60% met (3/5) | 1 contradicted | 1 stale | slip modifier +0.10" in content
 
-    json_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "priya", "--format", "json"])
+    json_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "rowan", "--format", "json"])
 
     assert json_result.exit_code == 0
     payload = json.loads(json_result.stdout)
     assert payload["counts"]["calibration"] == 1
-    assert payload["calibration_summary"]["owner_alias"] == "priya"
+    assert payload["calibration_summary"]["owner_alias"] == "rowan"
     assert payload["calibration_summary"]["sample_size"] == 5
 
-    csv_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "priya", "--format", "csv"])
+    csv_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "rowan", "--format", "csv"])
 
     assert csv_result.exit_code == 0
-    assert "calibration,demo,priya," in csv_result.stdout
+    assert "calibration,demo,rowan," in csv_result.stdout
     assert "accuracy=60%, sample=5, slip_modifier=+0.10" in csv_result.stdout
 
 
@@ -561,19 +561,19 @@ def test_owner_pack_cli_surfaces_telemetry_in_json_and_csv(tmp_path: Path, monke
         lambda program_id, as_of, programs_root, owner_alias: _vitality_artifacts(),
     )
 
-    json_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "priya", "--format", "json"])
+    json_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "rowan", "--format", "json"])
 
     assert json_result.exit_code == 0
     payload = json.loads(json_result.stdout)
     assert payload["counts"]["telemetry"] == 1
     assert payload["telemetry_summary"] == "analytics, 5 scope, 2 completed, scope up 2, open down 1, cycle 5.0d / lead 8.0d; sprint, Sprint 24, 50% complete, 1 open, team cap 24.0h/day across 3 members"
 
-    csv_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "priya", "--format", "csv"])
+    csv_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "rowan", "--format", "csv"])
 
     assert csv_result.exit_code == 0
     lines = csv_result.stdout.strip().splitlines()
     assert any(
-        line.startswith('telemetry,demo,priya,')
+        line.startswith('telemetry,demo,rowan,')
         and '"analytics, 5 scope, 2 completed, scope up 2, open down 1, cycle 5.0d / lead 8.0d; sprint, Sprint 24, 50% complete, 1 open, team cap 24.0h/day across 3 members"' in line
         for line in lines[1:]
     )
@@ -674,7 +674,7 @@ def test_owner_pack_surfaces_snapshot_backed_three_sprint_history_summaries(monk
         lambda program_id, as_of, programs_root, owner_alias: _vitality_artifacts(),
     )
 
-    json_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "priya", "--format", "json"])
+    json_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "rowan", "--format", "json"])
 
     assert json_result.exit_code == 0
     payload = json.loads(json_result.stdout)
@@ -683,12 +683,12 @@ def test_owner_pack_surfaces_snapshot_backed_three_sprint_history_summaries(monk
         "analytics, 5 scope, 2 completed, scope up 2, open down 1, cycle 5.0d / lead 8.0d; sprint, Sprint 24, 100% complete, 0 open, 3-sprint avg 1.0/day, 3-sprint throughput 0.5->1.0->1.5/day, throughput trend up 1.0/day over 3 sprints, 3-sprint open avg 1, 3-sprint open 2->1->0, 3-sprint burndown 3->2->2 | 3->1->1 | 3->1->0 open, 3-sprint completion 0->1->1 | 0->2->2 | 0->2->3 done, open trend down 2 over 3 sprints"
     )
 
-    csv_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "priya", "--format", "csv"])
+    csv_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "rowan", "--format", "csv"])
 
     assert csv_result.exit_code == 0
     lines = csv_result.stdout.strip().splitlines()
     assert any(
-        line.startswith('telemetry,demo,priya,')
+        line.startswith('telemetry,demo,rowan,')
         and '"analytics, 5 scope, 2 completed, scope up 2, open down 1, cycle 5.0d / lead 8.0d; sprint, Sprint 24, 100% complete, 0 open, 3-sprint avg 1.0/day, 3-sprint throughput 0.5->1.0->1.5/day, throughput trend up 1.0/day over 3 sprints, 3-sprint open avg 1, 3-sprint open 2->1->0, 3-sprint burndown 3->2->2 | 3->1->1 | 3->1->0 open, 3-sprint completion 0->1->1 | 0->2->2 | 0->2->3 done, open trend down 2 over 3 sprints"' in line
         for line in lines[1:]
     )
@@ -771,7 +771,7 @@ def test_owner_pack_surfaces_snapshot_backed_broader_historical_sprint_window(mo
         lambda program_id, as_of, programs_root, owner_alias: _vitality_artifacts(),
     )
 
-    json_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "priya", "--format", "json"])
+    json_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "rowan", "--format", "json"])
 
     assert json_result.exit_code == 0
     payload = json.loads(json_result.stdout)
@@ -780,12 +780,12 @@ def test_owner_pack_surfaces_snapshot_backed_broader_historical_sprint_window(mo
         "analytics, 5 scope, 2 completed, scope up 2, open down 1, cycle 5.0d / lead 8.0d; sprint, Sprint 24, 100% complete, 0 open, 4-sprint throughput 1.0->0.5->1.0->1.5/day, 4-sprint open 1->2->1->0, 4-sprint burndown 3->2->1 | 3->2->2 | 3->1->1 | 3->1->0 open, 4-sprint completion 0->1->2 | 0->1->1 | 0->2->2 | 0->2->3 done"
     )
 
-    csv_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "priya", "--format", "csv"])
+    csv_result = runner.invoke(app, ["owner-pack", "--program", "demo", "--owner", "rowan", "--format", "csv"])
 
     assert csv_result.exit_code == 0
     lines = csv_result.stdout.strip().splitlines()
     assert any(
-        line.startswith('telemetry,demo,priya,')
+        line.startswith('telemetry,demo,rowan,')
         and '"analytics, 5 scope, 2 completed, scope up 2, open down 1, cycle 5.0d / lead 8.0d; sprint, Sprint 24, 100% complete, 0 open, 4-sprint throughput 1.0->0.5->1.0->1.5/day, 4-sprint open 1->2->1->0, 4-sprint burndown 3->2->1 | 3->2->2 | 3->1->1 | 3->1->0 open, 4-sprint completion 0->1->2 | 0->1->1 | 0->2->2 | 0->2->3 done"' in line
         for line in lines[1:]
     )
@@ -797,8 +797,8 @@ def _item() -> WorkItem:
         type="Feature",
         title="High risk delivery",
         state="Active",
-        assigned_to="priya@example.com",
-        assigned_to_email="priya@example.com",
+        assigned_to="rowan@example.com",
+        assigned_to_email="rowan@example.com",
         area_path="One\\Demo\\WS",
         iteration_path="Sprint 1",
         target_date=date(2026, 6, 1),
@@ -828,7 +828,7 @@ def _vitality_artifacts():
         scored_items = ()
         owner_aggregates = (
             VitalityAggregate(
-                scope_id="priya",
+                scope_id="rowan",
                 scope_type="owner",
                 total_items=1,
                 fresh_items=0,
@@ -853,7 +853,7 @@ def _milestones() -> tuple[Milestone, ...]:
             program_id="demo",
             name="GA readiness",
             target_date=date(2026, 5, 22),
-            owner_alias="priya",
+            owner_alias="rowan",
             status=MilestoneStatus.AT_RISK,
             exit_criteria=("Ship dependency cleared",),
             linked_workstream_ids=("ws_demo",),
@@ -865,7 +865,7 @@ def _milestones() -> tuple[Milestone, ...]:
             program_id="demo",
             name="Pilot validation",
             target_date=date(2026, 5, 17),
-            owner_alias="priya",
+            owner_alias="rowan",
             status=MilestoneStatus.ON_TRACK,
             exit_criteria=("Pilot rollout validated",),
             linked_workstream_ids=("ws_demo",),
@@ -936,7 +936,7 @@ def _demo_workstream() -> Workstream:
         area_paths=("One\\Demo\\WS",),
         pm_owner="alex",
         eng_owner="sam",
-        accountable_owner="priya",
+        accountable_owner="rowan",
         responsible_owners=("alex",),
     )
 

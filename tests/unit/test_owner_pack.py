@@ -43,10 +43,10 @@ def test_build_owner_pack_collects_owner_items_asks_and_proposals(tmp_path: Path
     )
     pack = build_owner_pack(
         program_id="demo",
-        owner_alias="priya",
+        owner_alias="rowan",
         items=(
-            _item(1001, "High risk delivery", "priya@example.com", RiskLevel.HIGH, "2026-05-01T00:00:00+00:00"),
-            _item(1002, "Healthy item", "priya@example.com", RiskLevel.LOW, "2026-05-12T00:00:00+00:00"),
+            _item(1001, "High risk delivery", "rowan@example.com", RiskLevel.HIGH, "2026-05-01T00:00:00+00:00"),
+            _item(1002, "Healthy item", "rowan@example.com", RiskLevel.LOW, "2026-05-12T00:00:00+00:00"),
             _item(1003, "Other owner item", "alex@example.com", RiskLevel.HIGH, "2026-05-01T00:00:00+00:00"),
         ),
         risk_register_entries=(
@@ -58,7 +58,7 @@ def test_build_owner_pack_collects_owner_items_asks_and_proposals(tmp_path: Path
                 probability=RiskProbability.LIKELY,
                 impact=RiskImpact.HIGH,
                 category=RiskCategory.DEPENDENCY,
-                owner_alias="priya",
+                owner_alias="rowan",
                 mitigation_plan="Escalate dependency review in next sync.",
                 mitigation_due_date=date(2026, 5, 18),
                 linked_workstream_ids=("ws_demo",),
@@ -101,7 +101,7 @@ def test_build_owner_pack_collects_owner_items_asks_and_proposals(tmp_path: Path
                 program_id="demo",
                 name="GA readiness",
                 target_date=date(2026, 5, 22),
-                owner_alias="priya",
+                owner_alias="rowan",
                 status=MilestoneStatus.AT_RISK,
                 exit_criteria=("Ship dependency cleared",),
                 linked_workstream_ids=("ws_demo",),
@@ -138,7 +138,7 @@ def test_build_owner_pack_collects_owner_items_asks_and_proposals(tmp_path: Path
                 id="action-1",
                 program_id="demo",
                 text="Follow up on rollout readiness.",
-                owner_alias="priya",
+                owner_alias="rowan",
                 due_date=date(2026, 5, 16),
                 status=ActionStatus.OPEN,
                 source_signal_id=None,
@@ -180,7 +180,7 @@ def test_build_owner_pack_collects_owner_items_asks_and_proposals(tmp_path: Path
                 text="Need decision on rollout timing.",
                 entity_refs=("WI:1001",),
                 ask_date=date(2026, 5, 13),
-                owner_alias="priya",
+                owner_alias="rowan",
             ),
         ),
         generated_at=datetime(2026, 5, 15, 18, 0, tzinfo=timezone.utc),
@@ -194,7 +194,7 @@ def test_build_owner_pack_collects_owner_items_asks_and_proposals(tmp_path: Path
             workiq_signal_count=2,
         ),
         calibration_summary=OwnerPackCalibrationSummary(
-            owner_alias="priya",
+            owner_alias="rowan",
             claim_accuracy=0.6,
             sample_size=5,
             met=3,
@@ -218,7 +218,7 @@ def test_build_owner_pack_collects_owner_items_asks_and_proposals(tmp_path: Path
     assert "Composite 61% | 1/2 fresh | avg richness 55.0 | leakage 1/2" in markdown
     assert "## Open Actions" in markdown
     assert "## Calibration Profile" in markdown
-    assert "priya: 60% met (3/5) | 1 contradicted | 1 stale | slip modifier +0.10" in markdown
+    assert "rowan: 60% met (3/5) | 1 contradicted | 1 stale | slip modifier +0.10" in markdown
     assert "Follow up on rollout readiness." in markdown
     assert "candidate for resolution" in markdown
     assert "## Open Risks" in markdown
@@ -230,13 +230,13 @@ def test_build_owner_pack_collects_owner_items_asks_and_proposals(tmp_path: Path
     assert "linked WI:1002" in markdown
     assert "notes: Coordinate with the shared dependency owner." in markdown
     assert "Need decision on rollout timing." in markdown
-    assert output_path == (tmp_path / "programs") / "demo" / "owner_packs" / "priya.md"
+    assert output_path == (tmp_path / "programs") / "demo" / "owner_packs" / "rowan.md"
 
 
 def test_build_owner_pack_includes_raci_scoped_related_entries() -> None:
     pack = build_owner_pack(
         program_id="demo",
-        owner_alias="priya",
+        owner_alias="rowan",
         items=(
             _item(1002, "Workstream-owned delivery", "alex@example.com", RiskLevel.HIGH, "2026-05-01T00:00:00+00:00"),
         ),

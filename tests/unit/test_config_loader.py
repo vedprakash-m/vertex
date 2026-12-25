@@ -659,8 +659,8 @@ workstreams:
     dri_email: demo@example.com
     signal_sources:
       dependency_ado_queries:
-        - label: OneDeploy stager
-          area_path: One\\Azure Compute\\OneDeploy\\Stager
+        - label: AcmeStage stager
+          area_path: Acme\\Fleet Compute\\AcmeStage\\Stager
           resolution_path: cross_org_onedeploy
         - label: EXAMPLETEAM gap owners
           work_item_ids: [1001, 1002]
@@ -681,10 +681,10 @@ workstreams:
             self.assertIsNotNone(signal_sources)
             assert signal_sources is not None
             self.assertEqual(len(signal_sources.dependency_ado_queries), 2)
-            self.assertEqual(signal_sources.dependency_ado_queries[0].label, "OneDeploy stager")
+            self.assertEqual(signal_sources.dependency_ado_queries[0].label, "AcmeStage stager")
             self.assertEqual(
                 signal_sources.dependency_ado_queries[0].area_path,
-                "One\\Azure Compute\\OneDeploy\\Stager",
+                "Acme\\Fleet Compute\\AcmeStage\\Stager",
             )
             self.assertEqual(
                 signal_sources.dependency_ado_queries[1].work_item_ids,

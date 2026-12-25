@@ -110,7 +110,7 @@ def test_iter_detail_sections_excludes_removed_sections() -> None:
 @pytest.mark.parametrize("program_backed", [True, False])
 @pytest.mark.parametrize("pending", [True, False])
 def test_apply_overrides_handler_retains_artifact_context(monkeypatch, tmp_path: Path, capsys, program_backed: bool, pending: bool) -> None:
-    from unittest.mock import Mock
+    from unittest.mock import ANY, Mock
 
     for name in ("programs", "reports", "archive"):
         monkeypatch.setattr(report_module, name.upper() + "_ROOT", tmp_path / name)
@@ -132,6 +132,7 @@ def test_apply_overrides_handler_retains_artifact_context(monkeypatch, tmp_path:
     apply.assert_called_once_with(
         EDITION_NAME, output, reports_root=tmp_path / "reports",
         programs_root=tmp_path / "programs" if program_backed else None,
+        before_write=ANY,
     )
 
 
@@ -151,6 +152,59 @@ def test_apply_overrides_handler_rejects_context_before_output_lookup(monkeypatc
     assert "workspace roots" in capsys.readouterr().err
     output.assert_not_called()
     assert not list(tmp_path.iterdir())
+
+
+def test_apply_overrides_refuses_gather_during_baseline_lock_read(repo_root, tmp_path, monkeypatch):
+    from src.core import overrides_store
+    from src.core.exceptions import ConfigError
+    from src.core.gather_unfinished import begin_gather_mark
+
+    reports, archive = _seed_v2_report_layout(repo_root, tmp_path)
+    programs = tmp_path / "programs"
+    monkeypatch.setattr(report_module, "_preflight_report_workspace", lambda: (programs, reports, archive))
+    monkeypatch.setattr(overrides_store, "_resolve_pending_override_issue_number", lambda _: 1)
+    original = overrides_store.assert_issue_unlocked
+    path = overrides_store.get_overrides_path(EDITION_NAME, reports, issue_number=1, programs_root=programs)
+    before = path.read_bytes() if path.exists() else None
+
+    def check_lock(*args, **kwargs):
+        original(*args, **kwargs)
+        begin_gather_mark("acme", programs, "one", datetime.now(timezone.utc))
+
+    monkeypatch.setattr(overrides_store, "assert_issue_unlocked", check_lock)
+    with pytest.raises(ConfigError, match="Unfinished gather"):
+        report_module.apply_overrides_command(edition=EDITION_NAME)
+    assert (path.read_bytes() if path.exists() else None) == before
+
+
+def test_report_refuses_gather_between_render_and_validation(repo_root, tmp_path, monkeypatch):
+    from src.core.exceptions import ConfigError
+    from src.core.gather_run_manifest import GATHER_MUTATION_DOMAIN
+    from src.core.gather_unfinished import begin_gather_mark
+    from src.core.workspace_lease import acquire_lease
+
+    reports, archive = _seed_v2_report_layout(repo_root, tmp_path)
+    programs = tmp_path / "programs"
+    original = report_module.ValidationStage.execute
+    validated = []
+
+    def execute(stage, ctx):
+        acquire_lease("acme", "casey", mutation_domain=GATHER_MUTATION_DOMAIN, programs_root=programs)
+        begin_gather_mark("acme", programs, "one", datetime.now(timezone.utc))
+        result = original(stage, ctx)
+        validated.append(True)
+        return result
+
+    monkeypatch.setattr(report_module.ValidationStage, "execute", execute)
+    with pytest.raises(ConfigError, match="Unfinished gather"):
+        report_module.generate_report_draft_v2(
+            edition_name=EDITION_NAME, issue_number=1, reports_root=reports, archive_root=archive,
+            programs_root=programs, as_of=datetime(2026, 5, 5, 18, tzinfo=timezone.utc),
+            work_item_loader=lambda _, timestamp: (_sample_items(timestamp), 0), open_browser=False,
+        )
+    assert validated
+    assert not list(programs.rglob("issue_001.html"))
+    assert not list(programs.rglob("review_status.yaml"))
 
 
 @pytest.mark.parametrize("program_backed", [True, False])
@@ -3353,6 +3407,12 @@ def test_generated_report_uses_named_risk_assessment(
     assert health.risk_register_disputed is False
     assert health.risk_register_stale_evidence is False
     assert "Highest active: Alpha current" in artifacts.html_body
+    draft = json.loads((reports_root.parent / "programs" / "acme" / "publications" / EDITION_NAME / "issue_001" / "issue_001.draft.json").read_text(encoding="utf-8"))
+    assert draft["risk_register_summary"] == health.risk_register_summary
+    assert draft["risk_register_truth_level"] == health.risk_register_truth_level
+    assert draft["risk_register_disputed"] == health.risk_register_disputed
+    assert draft["risk_register_stale_evidence"] == health.risk_register_stale_evidence
+    assert draft["risk_register_includes_unconfirmed_sources"] == health.risk_register_includes_unconfirmed_sources
 
 
 def test_build_health_summary_loads_risk_register_when_program_context_is_available(repo_root: Path, tmp_path: Path) -> None:

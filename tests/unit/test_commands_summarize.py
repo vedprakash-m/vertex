@@ -66,7 +66,7 @@ def test_summarize_command_writes_summary_from_approved_signals_only(monkeypatch
         TrajectoryPoint(
             date=date(2026, 5, 1),
             state="Active",
-            assigned_to="priya@example.com",
+            assigned_to="rowan@example.com",
             target_date=date(2026, 5, 12),
             risk_level=RiskLevel.MEDIUM,
             area_path="Example\\Contoso\\Acme",
@@ -79,7 +79,7 @@ def test_summarize_command_writes_summary_from_approved_signals_only(monkeypatch
         TrajectoryPoint(
             date=date(2026, 5, 8),
             state="Active",
-            assigned_to="priya@example.com",
+            assigned_to="rowan@example.com",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.HIGH,
             area_path="Example\\Contoso\\Acme",
@@ -171,7 +171,7 @@ def test_summarize_command_reads_signals_and_trajectories_from_sqlite_backend(mo
         TrajectoryPoint(
             date=date(2026, 5, 1),
             state="Active",
-            assigned_to="priya@example.com",
+            assigned_to="rowan@example.com",
             target_date=date(2026, 5, 12),
             risk_level=RiskLevel.MEDIUM,
             area_path="Example\\Contoso\\Acme",
@@ -183,7 +183,7 @@ def test_summarize_command_reads_signals_and_trajectories_from_sqlite_backend(mo
         TrajectoryPoint(
             date=date(2026, 5, 8),
             state="Active",
-            assigned_to="priya@example.com",
+            assigned_to="rowan@example.com",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.HIGH,
             area_path="Example\\Contoso\\Acme",

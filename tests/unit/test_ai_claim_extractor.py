@@ -128,12 +128,12 @@ def test_claim_extractor_preserves_explicit_at_alias_owner_without_calling_ai() 
         edition_id="acme_weekly",
         issue_number=77,
         claim_date=date(2026, 5, 10),
-        narratives={"exec_summary.md": "@priya will deliver WI:1001 by June 15."},
+        narratives={"exec_summary.md": "@rowan will deliver WI:1001 by June 15."},
         items=(_sample_item(1001),),
     )
 
     assert len(result.claims) == 1
-    assert result.claims[0].owner_alias == "priya"
+    assert result.claims[0].owner_alias == "rowan"
     assert client.calls == 0
 
 
@@ -158,12 +158,12 @@ def test_claim_extractor_preserves_plain_owner_phrase_without_calling_ai() -> No
         edition_id="acme_weekly",
         issue_number=77,
         claim_date=date(2026, 5, 10),
-        narratives={"exec_summary.md": "Owner Priya will deliver WI:1001 by June 15."},
+        narratives={"exec_summary.md": "Owner Rowan will deliver WI:1001 by June 15."},
         items=(_sample_item(1001),),
     )
 
     assert len(result.claims) == 1
-    assert result.claims[0].owner_alias == "priya"
+    assert result.claims[0].owner_alias == "rowan"
     assert client.calls == 0
 
 
@@ -188,12 +188,12 @@ def test_claim_extractor_preserves_owner_colon_phrase_without_calling_ai() -> No
         edition_id="acme_weekly",
         issue_number=77,
         claim_date=date(2026, 5, 10),
-        narratives={"exec_summary.md": "Owner: Priya will deliver WI:1001 by June 15."},
+        narratives={"exec_summary.md": "Owner: Rowan will deliver WI:1001 by June 15."},
         items=(_sample_item(1001),),
     )
 
     assert len(result.claims) == 1
-    assert result.claims[0].owner_alias == "priya"
+    assert result.claims[0].owner_alias == "rowan"
     assert client.calls == 0
     assert client.last_prompt_version is None
     assert client.last_user is None
@@ -406,7 +406,7 @@ def test_claim_extractor_uses_deterministic_canonical_claims_when_invocation_ai_
             claim_date=date(2026, 5, 10),
             narratives={
                 "exec_summary.md": (
-                    "Claim: Deployment readiness will finish by 2026-06-15 | owner=priya | due=2026-06-15 | "
+                    "Claim: Deployment readiness will finish by 2026-06-15 | owner=rowan | due=2026-06-15 | "
                     "workstream=deployment_readiness | refs=WI:1001\n"
                     "Decision ask: Approve the mitigation plan | owner=lt | refs=WI:1001"
                 )
@@ -419,7 +419,7 @@ def test_claim_extractor_uses_deterministic_canonical_claims_when_invocation_ai_
 
     assert len(result.claims) == 1
     assert result.claims[0].text == "Deployment readiness will finish by 2026-06-15"
-    assert result.claims[0].owner_alias == "priya"
+    assert result.claims[0].owner_alias == "rowan"
     assert result.claims[0].due_date is not None and result.claims[0].due_date.isoformat() == "2026-06-15"
     assert result.claims[0].workstream_id == "deployment_readiness"
     assert result.claims[0].entity_refs == ("WI:1001",)
@@ -699,7 +699,7 @@ def test_claim_extractor_from_program_uses_deterministic_claims_when_invocation_
             claim_date=date(2026, 5, 10),
             narratives={
                 "exec_summary.md": (
-                    "Claim: Deployment readiness will finish by 2026-06-15 | owner=priya | due=2026-06-15 | "
+                    "Claim: Deployment readiness will finish by 2026-06-15 | owner=rowan | due=2026-06-15 | "
                     "workstream=deployment_readiness | refs=WI:1001"
                 )
             },
@@ -711,7 +711,7 @@ def test_claim_extractor_from_program_uses_deterministic_claims_when_invocation_
 
     assert len(result.claims) == 1
     assert result.claims[0].text == "Deployment readiness will finish by 2026-06-15"
-    assert result.claims[0].owner_alias == "priya"
+    assert result.claims[0].owner_alias == "rowan"
 
 
 def _sample_item(item_id: int) -> WorkItem:

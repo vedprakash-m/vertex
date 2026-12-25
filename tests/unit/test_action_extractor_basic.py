@@ -15,7 +15,7 @@ def test_extract_actions_from_signals_builds_proposed_action_with_due_date_and_r
         program_id="acme",
         workstream_id="deployment",
         entity_refs=("WI:1001",),
-        text="Action: follow up with priya by 2026-05-14 on WI:1001 to confirm the ramp packet.",
+        text="Action: follow up with rowan by 2026-05-14 on WI:1001 to confirm the ramp packet.",
         raw_ref=None,
         confidence=Confidence.MEDIUM,
         metadata=None,
@@ -26,7 +26,7 @@ def test_extract_actions_from_signals_builds_proposed_action_with_due_date_and_r
 
     assert len(actions) == 1
     assert actions[0].status is ActionStatus.PROPOSED
-    assert actions[0].owner_alias == "priya"
+    assert actions[0].owner_alias == "rowan"
     assert actions[0].due_date is not None and actions[0].due_date.isoformat() == "2026-05-14"
     assert actions[0].linked_work_item_ids == (1001,)
     assert actions[0].source_signal_id == "signal-1"
@@ -145,7 +145,7 @@ def test_extract_actions_from_signals_supports_hyphenated_follow_up_phrasing() -
         program_id="acme",
         workstream_id="deployment",
         entity_refs=("WI:1001",),
-        text="Follow-up with Priya by May 20 on WI:1001 to confirm the checkpoint.",
+        text="Follow-up with Rowan by May 20 on WI:1001 to confirm the checkpoint.",
         raw_ref=None,
         confidence=Confidence.MEDIUM,
         metadata=None,
@@ -155,7 +155,7 @@ def test_extract_actions_from_signals_supports_hyphenated_follow_up_phrasing() -
     actions = extract_actions_from_signals((signal,), program_id="acme")
 
     assert len(actions) == 1
-    assert actions[0].owner_alias == "priya"
+    assert actions[0].owner_alias == "rowan"
     assert actions[0].due_date is not None and actions[0].due_date.isoformat() == "2026-05-20"
     assert actions[0].linked_work_item_ids == (1001,)
 
@@ -168,7 +168,7 @@ def test_extract_actions_from_signals_prefers_mitigation_signal_over_status_dupl
         program_id="acme",
         workstream_id="deployment",
         entity_refs=("WI:1001",),
-        text="Action: follow up with priya by 2026-05-14 on WI:1001 to confirm the ramp packet.",
+        text="Action: follow up with rowan by 2026-05-14 on WI:1001 to confirm the ramp packet.",
         raw_ref=None,
         confidence=Confidence.MEDIUM,
         metadata={"signal_class": SignalClass.STATUS.value},
@@ -181,7 +181,7 @@ def test_extract_actions_from_signals_prefers_mitigation_signal_over_status_dupl
         program_id="acme",
         workstream_id="deployment",
         entity_refs=("WI:1001",),
-        text="Action: follow up with priya by 2026-05-14 on WI:1001 to confirm the ramp packet.",
+        text="Action: follow up with rowan by 2026-05-14 on WI:1001 to confirm the ramp packet.",
         raw_ref=None,
         confidence=Confidence.MEDIUM,
         metadata={"signal_class": SignalClass.MITIGATION.value},

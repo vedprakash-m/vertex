@@ -395,7 +395,7 @@ def test_generate_workstream_blurb_rejects_blank_payload_text(tmp_path: Path) ->
 
 
 def test_generate_workstream_blurb_uses_nova_writing_contract_context(tmp_path: Path) -> None:
-    client = _FakeAIClient("Deployment Safety remains medium until OneDeploy closes the 05/15 checkpoint [#101].")
+    client = _FakeAIClient("Deployment Safety remains medium until AcmeStage closes the 05/15 checkpoint [#101].")
     writing_style = type(
         "WritingStyle",
         (),
@@ -412,7 +412,7 @@ def test_generate_workstream_blurb_uses_nova_writing_contract_context(tmp_path: 
         {
             "source": "Deployment safety closure",
             "target": "Acme Ramp P1",
-            "impact": "Ramp does not resume cleanly until OneDeploy safety behavior closes.",
+            "impact": "Ramp does not resume cleanly until AcmeStage safety behavior closes.",
         },
     )()
     workstream = type(
@@ -422,7 +422,7 @@ def test_generate_workstream_blurb_uses_nova_writing_contract_context(tmp_path: 
             "name": "Deployment",
             "aliases": (),
             "why_it_matters": "Deployment determines whether ramp can resume safely.",
-            "current_blocker": "OneDeploy safety behavior still needs 05/15 closure.",
+            "current_blocker": "AcmeStage safety behavior still needs 05/15 closure.",
         },
     )()
     owner = type(

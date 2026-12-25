@@ -331,6 +331,8 @@ def run_onboard_create(
         program_id=draft.identity.program_id,
         reports_root=resolved_reports_root,
     )
+    from src.core.gather_unfinished import require_finished_gather
+    mark = require_finished_gather(draft.identity.program_id, paths.programs_root)
     if paths.program_dir.exists():
         raise typer.BadParameter(
             f"Program '{draft.identity.program_id}' already exists at {paths.program_dir}. Use --update for an existing V2 edition instead of creating a new program scaffold."
@@ -350,6 +352,7 @@ def run_onboard_create(
         typer.echo("Onboarding cancelled before writing files.")
         raise typer.Exit(code=0)
 
+    require_finished_gather(draft.identity.program_id, paths.programs_root, since=mark)
     return _finalize_onboarding(
         edition_name=edition_name,
         paths=paths,
@@ -379,6 +382,8 @@ def run_onboard_update(
     )
     _validate_edition_name(edition_name)
     paths = _resolve_existing_onboard_paths(edition_name=edition_name, reports_root=resolved_reports_root)
+    from src.core.gather_unfinished import require_finished_gather
+    mark = require_finished_gather(paths.program_dir.name, paths.programs_root)
 
     existing_documents = _load_existing_documents(paths)
     draft = _draft_from_existing_edition(edition_name, reports_root=resolved_reports_root)
@@ -412,6 +417,7 @@ def run_onboard_update(
         typer.echo("Onboarding cancelled before writing files.")
         raise typer.Exit(code=0)
 
+    require_finished_gather(paths.program_dir.name, paths.programs_root, since=mark)
     return _finalize_onboarding(
         edition_name=edition_name,
         paths=paths,
@@ -428,9 +434,12 @@ def run_onboard_migrate_v3(
     resolved_reports_root = reports_root or REPORTS_ROOT
     _validate_edition_name(edition_name)
     paths = _resolve_existing_onboard_paths(edition_name=edition_name, reports_root=resolved_reports_root)
+    from src.core.gather_unfinished import require_finished_gather
+    mark = require_finished_gather(paths.program_dir.name, paths.programs_root)
     program_document = _read_yaml(paths.program_dir / "program.yaml")
     program_id = str(program_document.get("id") or paths.program_dir.name)
 
+    require_finished_gather(paths.program_dir.name, paths.programs_root, since=mark)
     _scaffold_migrate_v3_files(
         program_id=program_id,
         program_document=program_document,

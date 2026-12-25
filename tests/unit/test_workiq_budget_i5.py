@@ -239,7 +239,10 @@ def test_autonomous_discovery_preserves_named_query_errors(tmp_path, monkeypatch
 
 def test_gather_cutoffs_degrade_outcome_after_later_success(tmp_path, monkeypatch) -> None:
     from src.commands.gather_workiq_helpers import WorkIQQueryPlan
+    from tests.support.gather_config_fixture import seed_gather_program
 
+    seed_gather_program(tmp_path)
+    monkeypatch.setattr(gather, "WorkIQDirectSession", lambda: None)
     plans = (
         WorkIQQueryPlan("meeting_series:acme", "calendar", mcp_tool="calendar_gather", include_transcripts=True),
         WorkIQQueryPlan("mail:acme", "mail", mcp_tool="search_emails"),

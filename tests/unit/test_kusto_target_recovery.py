@@ -27,7 +27,10 @@ def _query(query_id: str, database: str, *, kpi: bool = False) -> KustoQuery:
 
 
 def _run(monkeypatch, tmp_path: Path, signals, kpis, failures, *, charts=(), progress=None, probe_failed=True):
+    from tests.support.gather_config_fixture import seed_gather_program
+
     root = tmp_path / "programs"
+    seed_gather_program(root, "synthetic")
     db = tmp_path / "vertex-db"
     monkeypatch.setenv("VERTEX_DB_PATH", str(db))
     program = Program(schema_version="2.0", id="synthetic", name="Synthetic",

@@ -49,8 +49,8 @@ def test_escalate_cli_dry_run_prefers_raci_accountable(
 ) -> None:
     reports_root, programs_root, output_root = _stage_escalate_workspace(repo_root, tmp_path)
     _write_escalation_rules(programs_root)
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _seed_high_override(programs_root, issue_number=78, dimension_name="Deployment Velocity")
     _seed_chronic_high_history(
         programs_root,
@@ -85,7 +85,7 @@ def test_escalate_cli_dry_run_prefers_raci_accountable(
     assert generated[0].previews[0].trend_label == expected_trend
     assert generated[0].previews[0].consecutive_high == 4
     assert "ESCALATE PREVIEW" in result.stdout
-    assert "To: priya@example.com" in result.stdout
+    assert "To: rowan@example.com" in result.stdout
     assert "Dimension: Deployment Velocity" in result.stdout
     assert "Dry run: no escalation drafts written." in result.stdout
     assert not (programs_root / "acme" / "publications" / EDITION_NAME / "escalations").exists()
@@ -95,8 +95,8 @@ def test_escalate_cli_dry_run_prefers_raci_accountable(
 def test_escalate_cli_dry_run_supports_json_and_csv(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, programs_root, output_root = _stage_escalate_workspace(repo_root, tmp_path)
     _write_escalation_rules(programs_root)
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _seed_high_override(programs_root, issue_number=78, dimension_name="Deployment Velocity")
     _seed_chronic_high_history(programs_root, edition_name=EDITION_NAME, dimension_name="Deployment Velocity")
 
@@ -117,7 +117,7 @@ def test_escalate_cli_dry_run_supports_json_and_csv(monkeypatch, repo_root: Path
     assert payload["previews"][0]["rule_name"] == "consecutive_high"
     assert payload["previews"][0]["preview_type"] == "dimension"
     assert payload["previews"][0]["dimension_name"] == "Deployment Velocity"
-    assert payload["previews"][0]["recipients"] == "priya@example.com"
+    assert payload["previews"][0]["recipients"] == "rowan@example.com"
 
     csv_result = runner.invoke(app, ["escalate", "--edition", EDITION_NAME, "--dry-run", "--format", "csv"])
 
@@ -129,7 +129,7 @@ def test_escalate_cli_dry_run_supports_json_and_csv(monkeypatch, repo_root: Path
         "milestone_id,milestone_status,milestone_days_to_target,decision_ask_id,"
         "decision_ask_status,decision_ask_age_days,incident_refs,incident_summary,escalation_path_label,subject"
     )
-    assert any(",consecutive_high,dimension,Deployment Velocity,priya@example.com," in line for line in lines[1:])
+    assert any(",consecutive_high,dimension,Deployment Velocity,rowan@example.com," in line for line in lines[1:])
 
 
 def test_escalate_cli_dry_run_uses_cross_org_dependency_escalation_path(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
@@ -147,8 +147,8 @@ def test_escalate_cli_dry_run_uses_cross_org_dependency_escalation_path(monkeypa
             },
         ),
     )
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _seed_high_override(programs_root, issue_number=78, dimension_name="Deployment Velocity")
     _seed_chronic_high_history(programs_root, edition_name=EDITION_NAME, dimension_name="Deployment Velocity")
 
@@ -221,8 +221,8 @@ def test_escalate_cli_writes_cross_org_dependency_escalation_context(monkeypatch
             },
         ),
     )
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _seed_high_override(programs_root, issue_number=78, dimension_name="Deployment Velocity")
     _seed_chronic_high_history(programs_root, edition_name=EDITION_NAME, dimension_name="Deployment Velocity")
 
@@ -251,8 +251,8 @@ def test_escalate_cli_writes_cross_org_dependency_escalation_context(monkeypatch
 def test_escalate_cli_writes_eml_and_signal(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, programs_root, output_root = _stage_escalate_workspace(repo_root, tmp_path)
     _write_escalation_rules(programs_root)
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _seed_high_override(programs_root, issue_number=78, dimension_name="Deployment Velocity")
     _seed_chronic_high_history(
         programs_root,
@@ -294,7 +294,7 @@ def test_escalate_cli_writes_eml_and_signal(monkeypatch, repo_root: Path, tmp_pa
     assert signals[0].workstream_id == "acme"
     assert "Deployment Velocity" in signals[0].text
     assert (programs_root / "acme" / "escalation_state.json").exists()
-    assert "priya@example.com" in eml_paths[0].read_text(encoding="utf-8")
+    assert "rowan@example.com" in eml_paths[0].read_text(encoding="utf-8")
 
 
 def test_escalate_cli_falls_back_to_leadership_reader(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
@@ -343,8 +343,8 @@ def test_escalate_cli_dry_run_supports_vitality_rule_fields(monkeypatch, repo_ro
             {"field": "stale_days", "op": ">=", "value": 9999},
         ],
     )
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _seed_high_override(programs_root, issue_number=78, dimension_name="Deployment Velocity")
     _seed_chronic_high_history(programs_root, edition_name=EDITION_NAME, dimension_name="Deployment Velocity")
 
@@ -357,7 +357,7 @@ def test_escalate_cli_dry_run_supports_vitality_rule_fields(monkeypatch, repo_ro
     result = runner.invoke(app, ["escalate", "--edition", EDITION_NAME, "--dry-run"])
 
     assert result.exit_code == 0
-    assert "To: priya@example.com" in result.stdout
+    assert "To: rowan@example.com" in result.stdout
     assert "Vitality Composite:" in result.stdout
     assert "Stale Age: unknown" in result.stdout
     assert "9999" not in result.stdout
@@ -367,8 +367,8 @@ def test_escalate_cli_dry_run_supports_vitality_rule_fields(monkeypatch, repo_ro
 def test_escalate_cli_dry_run_tolerates_malformed_scorecard_history(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, programs_root, output_root = _stage_escalate_workspace(repo_root, tmp_path)
     _write_escalation_rules(programs_root)
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _seed_high_override(programs_root, issue_number=78, dimension_name="Deployment Velocity")
 
     edition_root = programs_root / "acme" / "archive" / EDITION_NAME
@@ -713,8 +713,8 @@ def test_escalate_cli_dry_run_supports_milestone_rule_fields(monkeypatch, repo_r
     _write_milestones(programs_root)
     _seed_milestone_archive(programs_root)
     _seed_milestone_trajectory(programs_root)
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
 
     monkeypatch.setattr("src.commands.escalate.REPORTS_ROOT", reports_root)
     monkeypatch.setattr(
@@ -727,7 +727,7 @@ def test_escalate_cli_dry_run_supports_milestone_rule_fields(monkeypatch, repo_r
     result = runner.invoke(app, ["escalate", "--edition", EDITION_NAME, "--dry-run"])
 
     assert result.exit_code == 0
-    assert "To: priya@example.com" in result.stdout
+    assert "To: rowan@example.com" in result.stdout
     assert "Milestone: M3 Code Complete" in result.stdout
     assert "Milestone Status: at_risk" in result.stdout
     assert "Days to Target:" in result.stdout
@@ -760,8 +760,8 @@ def test_escalate_cli_dry_run_supports_sqlite_backed_milestone_rule_fields(monke
             area_path="Example\\Contoso\\Acme\\Deployment",
         ),
     )
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
 
     monkeypatch.setattr("src.commands.escalate.REPORTS_ROOT", reports_root)
     monkeypatch.setattr(
@@ -774,7 +774,7 @@ def test_escalate_cli_dry_run_supports_sqlite_backed_milestone_rule_fields(monke
     result = runner.invoke(app, ["escalate", "--edition", EDITION_NAME, "--dry-run"])
 
     assert result.exit_code == 0
-    assert "To: priya@example.com" in result.stdout
+    assert "To: rowan@example.com" in result.stdout
     assert "Milestone: M3 Code Complete" in result.stdout
     assert "Milestone Status: at_risk" in result.stdout
     assert "Days to Target:" in result.stdout
@@ -795,8 +795,8 @@ def test_escalate_cli_writes_signal_for_milestone_rule_fields(monkeypatch, repo_
     _write_milestones(programs_root)
     _seed_milestone_archive(programs_root)
     _seed_milestone_trajectory(programs_root)
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
 
     monkeypatch.setattr("src.commands.escalate.REPORTS_ROOT", reports_root)
     monkeypatch.setattr(
@@ -844,8 +844,8 @@ def test_escalate_cli_writes_sqlite_backed_signal_for_milestone_rule_fields(monk
             area_path="Example\\Contoso\\Acme\\Deployment",
         ),
     )
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
 
     monkeypatch.setattr("src.commands.escalate.REPORTS_ROOT", reports_root)
     monkeypatch.setattr(
@@ -882,8 +882,8 @@ def test_escalate_cli_dry_run_supports_decision_ask_rule_fields(monkeypatch, rep
             {"field": "decision_ask_status", "op": "==", "value": "open"},
         ],
     )
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _append_open_decision_ask(programs_root)
 
     monkeypatch.setattr("src.commands.escalate.REPORTS_ROOT", reports_root)
@@ -895,7 +895,7 @@ def test_escalate_cli_dry_run_supports_decision_ask_rule_fields(monkeypatch, rep
     result = runner.invoke(app, ["escalate", "--edition", EDITION_NAME, "--dry-run"])
 
     assert result.exit_code == 0
-    assert "To: priya@example.com" in result.stdout
+    assert "To: rowan@example.com" in result.stdout
     assert "Decision Ask: ask-1" in result.stdout
     assert "Decision Ask Status: open" in result.stdout
     assert "Decision Ask Age:" in result.stdout
@@ -911,8 +911,8 @@ def test_escalate_cli_can_scope_to_single_decision_ask(monkeypatch, repo_root: P
             {"field": "decision_ask_status", "op": "==", "value": "open"},
         ],
     )
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _append_open_decision_ask(programs_root)
     _append_related_incident_entry(programs_root)
     archive_dir = programs_root / "acme" / "archive" / EDITION_NAME
@@ -956,8 +956,8 @@ def test_escalate_cli_writes_signal_for_decision_ask_rule_fields(monkeypatch, re
             {"field": "decision_ask_status", "op": "==", "value": "open"},
         ],
     )
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _append_open_decision_ask(programs_root)
     _append_related_incident_entry(programs_root)
 
@@ -999,14 +999,14 @@ def test_escalate_cli_writes_signal_for_decision_ask_rule_fields(monkeypatch, re
     assert audit_payloads[-1]["accepted"] is True
     assert audit_payloads[-1]["policy_rule"] == "unresolved_ask"
     assert audit_payloads[-1]["evidence_refs"] == ["WI:1201", "IcM 4321", "decision_ask:ask-1", "workstream:acme"]
-    assert audit_payloads[-1]["subject_alias"] == "priya"
+    assert audit_payloads[-1]["subject_alias"] == "rowan"
 
 
 def test_escalate_cli_rejects_live_email_below_l2(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, programs_root, output_root = _stage_escalate_workspace(repo_root, tmp_path)
     _write_escalation_rules(programs_root)
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _seed_high_override(programs_root, issue_number=78, dimension_name="Deployment Velocity")
     _seed_chronic_high_history(programs_root, edition_name=EDITION_NAME, dimension_name="Deployment Velocity")
 
@@ -1029,8 +1029,8 @@ def test_escalate_cli_rejects_live_email_below_l2(monkeypatch, repo_root: Path, 
 def test_escalate_cli_records_declined_review_without_writing_outputs(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, programs_root, output_root = _stage_escalate_workspace(repo_root, tmp_path)
     _write_escalation_rules(programs_root)
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _seed_high_override(programs_root, issue_number=78, dimension_name="Deployment Velocity")
     _seed_chronic_high_history(programs_root, edition_name=EDITION_NAME, dimension_name="Deployment Velocity")
 
@@ -1067,8 +1067,8 @@ def test_escalate_cli_sends_live_email_at_l2(monkeypatch, repo_root: Path, tmp_p
     _edition_yaml.write_text(yaml.dump(_ed_data))
     _write_escalation_rules(programs_root)
     _set_program_maturity_level(programs_root, maturity_level=2)
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _seed_high_override(programs_root, issue_number=78, dimension_name="Deployment Velocity")
     _seed_chronic_high_history(programs_root, edition_name=EDITION_NAME, dimension_name="Deployment Velocity")
 
@@ -1197,7 +1197,7 @@ def _write_milestones(programs_root: Path) -> None:
                         "id": "m3_code_complete",
                         "name": "M3 Code Complete",
                         "target_date": (AS_OF + timedelta(days=7)).date().isoformat(),
-                        "owner_alias": "priya",
+                        "owner_alias": "rowan",
                         "status": "on_track",
                         "exit_criteria": ["Deployment item closed"],
                         "linked_workstream_ids": ["acme"],
@@ -1297,7 +1297,7 @@ def _append_open_decision_ask(programs_root: Path) -> None:
             text="Need LT decision on WI:1201 rollout sequencing",
             entity_refs=("WI:1201",),
             ask_date=(AS_OF - timedelta(days=30)).date(),
-            owner_alias="priya",
+            owner_alias="rowan",
         ),
         programs_root=programs_root,
     )
@@ -1336,8 +1336,8 @@ def test_escalate_preview_keeps_repeated_incident_learning_summary_with_shared_s
             {"field": "decision_ask_status", "op": "==", "value": "open"},
         ],
     )
-    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
-    _seed_people_entry(tmp_path / "knowledge", alias="priya", email="priya@example.com", display_name="Example Owner")
+    _set_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
+    _seed_people_entry(tmp_path / "knowledge", alias="rowan", email="rowan@example.com", display_name="Example Owner")
     _append_open_decision_ask(programs_root)
     _append_related_incident_entry(programs_root)
     append_incident_entry(

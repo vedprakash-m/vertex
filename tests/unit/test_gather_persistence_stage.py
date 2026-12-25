@@ -297,7 +297,7 @@ def test_run_persistence_stage_routes_only_non_meeting_signals_to_action_extract
         _demo_signal(current_time=current_time),
         id="meeting-1",
         source="m365/meeting_transcript",
-        text="Action: Confirm checkpoint | owner=priya | wi=WI:101",
+        text="Action: Confirm checkpoint | owner=rowan | wi=WI:101",
         raw_ref="meeting:1",
     )
     email = replace(

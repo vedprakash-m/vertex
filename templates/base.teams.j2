@@ -1,3 +1,6 @@
+{% macro risk_markdown(value) -%}
+{{- value.splitlines() | reject('equalto', '') | join(' ') -}}
+{%- endmacro %}
 # {{ title }}
 
 {% if blocking_gate_ids | default([]) %}
@@ -22,7 +25,9 @@ Data as of {{ edition.ado_data_as_of | format_datetime("%b %d %Y, %H:%M UTC") }}
 {% endif %}
 {% if health.bluf %}{{ health.bluf }}
 {% endif %}
-{% if health.risk_register_summary %}{{ health.risk_register_summary }}
+{% if health.risk_render_warning %}{{ risk_markdown(health.risk_render_warning) }}
+{% endif %}
+{% if health.risk_register_summary %}{{ risk_markdown(health.risk_register_summary) }}
 {% endif %}
 {% if health.milestone_summary %}{{ health.milestone_summary }}
 {% endif %}

@@ -15,6 +15,7 @@ from src.core.action_tracker import append_action, build_action_id
 from src.core.decision_extractor_basic import extract_decisions_from_signals
 from src.core.decision_register import upsert_decisions
 from src.core.incident_journal_store import append_incident_entry
+from src.core.gather_unfinished import fence_gather_write
 from src.core.m365_payload_support import has_provisional_workiq_identity
 from src.core.models_v2 import IncidentEntry, Program, ReviewPolicy, Signal, SignalReviewDecision, Workstream
 from src.core.program_fact_store import build_natural_key, load_program_facts, project_action_items
@@ -69,6 +70,7 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
         for signal in dedup_result.signals
     )
     if not stage_input.dry_run and dedup_result.drop_log:
+        fence_gather_write("dedup")
         write_dedup_drop_log(
             stage_input.program_id,
             dedup_result.drop_log,
@@ -76,6 +78,7 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
         )
 
     if not stage_input.dry_run:
+        fence_gather_write("signals")
         if stage_input.gather_run_id is not None and isinstance(stage_input.signal_store, AtomicSignalBatchStore):
             stage_input.signal_store.append_atomic(
                 stage_input.program_id,
@@ -90,6 +93,7 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
                     stage_input.signal_store.append(classified)
                 else:
                     stage_input.signal_store.append(classified, append_only=True)
+        fence_gather_write("incidents")
         for entry in build_incident_entries(new_signals, recorded_at=stage_input.current_time):
             append_incident_entry(entry, programs_root=stage_input.programs_root)
 
@@ -110,6 +114,7 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
         )
 
     if not stage_input.dry_run:
+        fence_gather_write("actions")
         fact_promotion_candidates: list[tuple[str, str]] = []
         filtered_snapshot = load_program_facts(
             stage_input.program_id,
@@ -189,6 +194,7 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
 
         extracted_decisions = extract_decisions_from_signals(new_signals, program_id=stage_input.program_id)
         if extracted_decisions:
+            fence_gather_write("decisions")
             for decision in extracted_decisions:
                 entity_refs = tuple(decision.entity_refs) or (f"DECISION:{decision.id}",)
                 fact_promotion_candidates.append((
@@ -207,6 +213,7 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
         if stage_input.gather_run_id is not None and fact_promotion_candidates:
             from src.core.gather_run_manifest import write_staging_fact_promotion_candidates
 
+            fence_gather_write("candidates")
             write_staging_fact_promotion_candidates(
                 stage_input.program_id,
                 stage_input.gather_run_id,
@@ -216,6 +223,8 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
 
     auto_reviews_written = 0
     pending_review = 0
+    if not stage_input.dry_run:
+        fence_gather_write("reviews")
     for signal in new_signals:
         if not signal_can_be_auto_approved(signal):
             pending_review += 1
@@ -236,6 +245,7 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
 
     if not stage_input.dry_run:
         try:
+            fence_gather_write("review_policy")
             all_signals_for_review = stage_input.signal_store.read(stage_input.program_id)
             gathered_review_states = stage_input.signal_store.read_reviews(stage_input.program_id)
             auto_policy_changes = compute_auto_approval_policies(all_signals_for_review, gathered_review_states)

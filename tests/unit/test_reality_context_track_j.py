@@ -301,6 +301,7 @@ def test_trust_caution_and_flags_survive_real_prompt_clipping(monkeypatch, tmp_p
         drift_patterns=(),
         dependency_cascades=(),
         reality_assessments=summary,
+        carry_forward_prose=True,
     )
     monkeypatch.setattr(report_ai, "_matching_program_workstream_ids", lambda *args: workstream_ids)
     for name in (

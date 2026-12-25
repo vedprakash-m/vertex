@@ -49,7 +49,22 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(prefetch_module, "list_editions_for_program", lambda program_id, programs_root=None: ("samplealpha_weekly",))
     monkeypatch.setattr(prefetch_module, "load_current_workstreams", lambda program_id, programs_root=None: ())
     monkeypatch.setattr(prefetch_module, "load_latest_confirmed_snapshot_items", lambda edition_name, archive_root=None: None)
+    monkeypatch.setattr(prefetch_module, "WorkIQDirectSession", lambda: None)
     return programs_root
+
+
+def test_prefetch_injects_and_closes_direct_session(_isolate: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Session:
+        closed = False
+        def close(self) -> None:
+            self.closed = True
+    session = Session()
+    monkeypatch.setattr(prefetch_module, "WorkIQDirectSession", lambda: session)
+    monkeypatch.setattr(gather_module, "_build_workiq_signals", lambda **kwargs: (asserted(kwargs), ())[1])
+    def asserted(kwargs: dict) -> None:
+        assert kwargs["direct_session"] is session
+    assert _invoke(["--program", "samplealpha"]).exit_code == 0
+    assert session.closed
 
 
 def test_prefetch_commits_a_snapshot_on_success(_isolate: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -63,6 +78,34 @@ def test_prefetch_commits_a_snapshot_on_success(_isolate: Path, monkeypatch: pyt
     manifest = read_unexpired_committed_snapshot("samplealpha", "workiq", programs_root=_isolate)
     assert manifest is not None
     assert manifest.completeness == "complete"
+
+
+@pytest.mark.parametrize("statuses,expected", [
+    ((), "complete"), (("finished",), "partial"),
+    (("finished", "failed"), "degraded"), (("stopped_by_limit",), "degraded"),
+])
+def test_prefetch_uses_direct_lane_receipts(_isolate, monkeypatch, statuses, expected):
+    from src.commands.gather_pipeline.workiq_prefetch_stage import resolve_workiq_signals
+    from src.core.gather_run_manifest import WorkIQPlanReceipt
+    from src.m365.workiq_direct import WorkIQDirectSession
+
+    monkeypatch.setattr(prefetch_module, "WorkIQDirectSession", WorkIQDirectSession)
+
+    def build(**kwargs):
+        for index, status in enumerate(statuses):
+            kwargs["plan_receipt_sink"].append(WorkIQPlanReceipt(
+                index, f"subject_filter:{index}", "fetch", status, 0, route="direct_fetch",
+                pages=1 if status == "finished" else 0, coverage="candidate_only",
+            ))
+        return (_signal("direct"),)
+
+    monkeypatch.setattr(gather_module, "_build_workiq_signals", build)
+    result = _invoke(["--program", "samplealpha"])
+    assert result.exit_code == 0, result.output
+    assert f"completeness={expected}" in result.output
+    signals = resolve_workiq_signals(program_id="samplealpha", programs_root=_isolate, require_direct_route=True,
+                                    live_fetch_fn=lambda: (_signal("live"),))
+    assert [signal.id for signal in signals] == (["direct"] if expected == "partial" else ["live"])
 
 
 def test_prefetch_degrades_on_live_bridge_failure(_isolate: Path, monkeypatch: pytest.MonkeyPatch) -> None:

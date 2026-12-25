@@ -29,11 +29,11 @@ class QueryBuilderTests(unittest.TestCase):
             work_item_types=["Feature"],
             since=datetime(2026, 5, 1, tzinfo=timezone.utc),
             states_excluded=[],
-            required_tags=["InnerLoop", "PRGen"],
+            required_tags=["TagAlpha", "TagBeta"],
         )
 
         self.assertIn(
-            "( Tags/any(t: t/TagName eq 'InnerLoop') or Tags/any(t: t/TagName eq 'PRGen') )",
+            "( Tags/any(t: t/TagName eq 'TagAlpha') or Tags/any(t: t/TagName eq 'TagBeta') )",
             actual,
         )
 

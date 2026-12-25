@@ -320,6 +320,8 @@ def test_scope_with_only_reviewed_duplicate_and_remote_links_is_full(
         ),),
     )
     monkeypatch.setattr(gather, "_gather_program_impl", lambda *_args, **_kwargs: artifacts)
+    from tests.support.gather_config_fixture import seed_gather_program
+    seed_gather_program(tmp_path)
     assert traversal.errors == ()
     gather.gather_program("acme", as_of=now, programs_root=tmp_path)
     manifest = resolve_latest_committed_manifest("acme", programs_root=tmp_path)

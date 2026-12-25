@@ -409,7 +409,7 @@ def test_report_ai_opt_in_structured_runner_and_context_pinning(
         ),
         editorial_rules=_editorial_rules(),
     )
-    ai_context = SimpleNamespace(program_id="demo", programs_root=tmp_path, approved_signals=(), workstreams=())
+    ai_context = SimpleNamespace(program_id="demo", programs_root=tmp_path, approved_signals=(), workstreams=(), carry_forward_prose=False)
 
     result = report_ai._synthesize_v2_ai_content(
         bundle=bundle,

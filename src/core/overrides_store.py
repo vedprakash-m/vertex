@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 
@@ -596,10 +596,13 @@ def save_overrides(
     reports_root: Path = REPORTS_ROOT,
     *,
     programs_root: Path | None = None,
+    before_write: Callable[[], object] | None = None,
 ) -> Path:
     path = get_overrides_path(edition, reports_root, issue_number=document.issue_number, programs_root=programs_root)
     # Hardlock: never silently overwrite the overrides of a trusted/locked baseline issue.
     assert_issue_unlocked(document.issue_number, target_path=path, artifact="overrides")
+    if before_write is not None:
+        before_write()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(_render_overrides_document(document), encoding="utf-8")
     return path
@@ -611,6 +614,7 @@ def apply_pending_overrides(
     reports_root: Path = REPORTS_ROOT,
     *,
     programs_root: Path | None = None,
+    before_write: Callable[[], object] | None = None,
 ) -> Path | None:
     if programs_root is not None:
         _resolve_artifact_edition(edition_name, reports_root, programs_root)
@@ -630,7 +634,9 @@ def apply_pending_overrides(
         expected_scorecards=expected_scorecards,
         existing=load_overrides(edition_name, reports_root=reports_root, issue_number=issue_number, programs_root=programs_root),
     )
-    return save_overrides(edition_name, overrides_document, reports_root=reports_root, programs_root=programs_root)
+    return save_overrides(
+        edition_name, overrides_document, reports_root=reports_root, programs_root=programs_root, before_write=before_write,
+    )
 
 
 def delete_seedable_overrides(

@@ -86,6 +86,8 @@ def render_confirm_result(result: ConfirmResult, *, edition: str, dry_run: bool)
                 typer.echo("Some next-issue information needs your review.")
             elif warning == source_completeness_notice(result.snapshot.source_completeness):
                 typer.echo(warning)
+            elif warning.startswith("Risk register presentation"):
+                typer.echo(warning)
     raise typer.Exit(code=result.exit_code)
 
 

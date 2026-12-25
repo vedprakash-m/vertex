@@ -196,7 +196,7 @@ def _stage_freshness_workspace(_repo_root: Path, tmp_path: Path) -> tuple[Path, 
                     "dri_email": email,
                     "alternate_owner": "example1",
                 }
-                for name, email in (("Deployment", "jordan@example.com"), ("Networking", "priya@example.com"))
+                for name, email in (("Deployment", "jordan@example.com"), ("Networking", "rowan@example.com"))
             ],
         }),
         encoding="utf-8",
@@ -770,7 +770,7 @@ def _sample_items(as_of: datetime) -> tuple[WorkItem, ...]:
             title="Networking readiness gap",
             state="At Risk",
             assigned_to="Example Owner",
-            assigned_to_email="priya@example.com",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme\\Networking",
             iteration_path="FY26\\Sprint 20",
             target_date=date(2026, 5, 8),

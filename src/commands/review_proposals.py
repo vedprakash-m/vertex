@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import guard_edition, require_finished_gather
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -22,6 +23,7 @@ from src.core.snapshot_store import ARCHIVE_ROOT
 from src.core.archive_store import find_latest_confirmed_entry, read_archive_index
 from src.core.models import ArchiveIndex
 from src.core.store_factory import build_signal_store_for_program_id
+from src.core.workspace_paths import REPO_ROOT, resolve_command_report_workspace_roots
 
 
 TEMPLATES_ROOT = Path(__file__).resolve().parents[2] / "templates"
@@ -139,36 +141,43 @@ def generate_review_proposals(
     output_root: Path | None = None,
     open_browser: bool = False,
 ) -> ReviewProposalsArtifacts:
-    resolved_reports_root = reports_root or REPORTS_ROOT
-    resolved_archive_root = archive_root or ARCHIVE_ROOT
+    programs_root, resolved_reports_root, resolved_archive_root = resolve_command_report_workspace_roots(
+        reports_root=reports_root if reports_root is not None else (REPORTS_ROOT if REPORTS_ROOT != REPO_ROOT / "reports" else None),
+        archive_root=archive_root if archive_root is not None else (ARCHIVE_ROOT if ARCHIVE_ROOT != REPO_ROOT / "archive" else None),
+    )
+    guard_edition(edition_name, programs_root)
     bundle = load_bundle(
         edition_name,
         reports_root=resolved_reports_root,
-        programs_root=resolved_reports_root.parent / "programs",
+        programs_root=programs_root,
+        editions_root=programs_root.parent / "editions",
     )
     resolved_paths = resolve_edition_paths(
         edition_name,
-        programs_root=resolved_reports_root.parent / "programs",
+        programs_root=programs_root,
+        editions_root=programs_root.parent / "editions",
     )
     if resolved_paths is None:
         raise typer.BadParameter(f"Unknown edition '{edition_name}'.")
+    mark = require_finished_gather(resolved_paths.program_id, programs_root)
     resolved_issue_number = issue_number if issue_number is not None else _resolve_default_issue_number(
         edition_name=edition_name,
         program_id=resolved_paths.program_id,
         reports_root=resolved_reports_root,
         archive_root=resolved_archive_root,
+        programs_root=programs_root,
     )
     all_proposals = load_proposals(
         resolved_paths.program_id,
         resolved_issue_number,
-        programs_root=resolved_reports_root.parent / "programs",
+        programs_root=programs_root,
     )
     dependency_proposals = (
         tuple(
             proposal
             for proposal in load_dependency_proposals(
                 resolved_paths.program_id,
-                programs_root=resolved_reports_root.parent / "programs",
+                programs_root=programs_root,
             )
             if proposal.status == DependencyProposalStatus.PROPOSED
         )
@@ -221,7 +230,7 @@ def generate_review_proposals(
 
     signal_store = build_signal_store_for_program_id(
         resolved_paths.program_id,
-        programs_root=resolved_reports_root.parent / "programs",
+        programs_root=programs_root,
     )
     try:
         signal_map = {
@@ -257,8 +266,9 @@ def generate_review_proposals(
         decision_summary=decision_summary,
         resolved_only=resolved_only,
     )
+    require_finished_gather(resolved_paths.program_id, programs_root, since=mark)
     target_path = _write_output_text(
-        get_program_output_dir(edition_name, programs_root=resolved_reports_root.parent / "programs") / "review" / "proposals_review.html",
+        get_program_output_dir(edition_name, programs_root=programs_root) / "review" / "proposals_review.html",
         html,
     )
     if open_browser:
@@ -596,8 +606,10 @@ def _resolve_default_issue_number(
     program_id: str,
     reports_root: Path,
     archive_root: Path,
+    programs_root: Path | None = None,
 ) -> int:
-    narratives_root = reports_root.parent / "programs" / program_id / "narratives"
+    programs_root = programs_root if programs_root is not None else reports_root.parent / "programs"
+    narratives_root = programs_root / program_id / "narratives"
     latest_issue_with_proposals: int | None = None
     if narratives_root.exists():
         for path in narratives_root.glob("issue_*/proposals.jsonl"):

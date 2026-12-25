@@ -23,6 +23,7 @@ from src.core.program_fact_store import (
     project_workstreams,
 )
 from src.core.gather_state_store import write_gather_state
+from src.core.gather_unfinished import fence_gather_write
 
 
 def compute_and_persist_plane1_changes(
@@ -56,6 +57,7 @@ def compute_and_persist_plane1_changes(
 
 
 def run_state_write_stage(stage_input: StateWriteStageInput) -> StateWriteStageResult:
+    fence_gather_write("plane1")
     compute_and_persist_plane1_changes(
         stage_input.program_id,
         stage_input.programs_root,
@@ -64,6 +66,7 @@ def run_state_write_stage(stage_input: StateWriteStageInput) -> StateWriteStageR
         gather_run_id=stage_input.gather_run_id,
     )
 
+    fence_gather_write("gather_state")
     write_gather_state(
         stage_input.program_id,
         gathered_at=stage_input.gathered_at,

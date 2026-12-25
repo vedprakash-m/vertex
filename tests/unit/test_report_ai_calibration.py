@@ -127,8 +127,8 @@ def test_build_forecast_calibration_adjustments_combines_workstream_and_dri_modi
             type="Feature",
             title="Scoped item",
             state="Active",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="One\\Demo\\WS",
             iteration_path="Sprint 1",
             target_date=None,
@@ -147,7 +147,7 @@ def test_build_forecast_calibration_adjustments_combines_workstream_and_dri_modi
     )
     modifier = ForecastCalibrationModifier(
         workstream_modifiers={"ws_demo": 0.10},
-        dri_modifiers={"priya": 0.05},
+        dri_modifiers={"rowan": 0.05},
         confidence=Confidence.MEDIUM,
     )
 

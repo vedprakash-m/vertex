@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 import typer.core
@@ -93,6 +94,17 @@ def _protected_repo_path(path: object, *, dir_fd: object = None) -> Path | None:
 
 
 def _audit_repo_write_guard(event: str, args: tuple[object, ...]) -> None:
+    if event in {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn"}:
+        def blocked(value: object) -> bool:
+            if isinstance(value, (list, tuple)):
+                return any(blocked(item) for item in value)
+            if isinstance(value, (str, bytes, os.PathLike)):
+                return re.search(r"(?<![\w.-])(?:agency|workiq)(?:\.(?:exe|cmd|bat|ps1|com|py))?(?![\w.-])",
+                                 os.fsdecode(value), re.IGNORECASE) is not None
+            return False
+        command_fields = 3 if event == "os.spawn" else 2
+        if any(blocked(value) for value in args[:command_fields]):
+            raise RuntimeError("Real WorkIQ process launch is forbidden in tests.")
     if not args:
         return
     candidates: tuple[tuple[object, object | None], ...] = ()

@@ -64,7 +64,7 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="Track B.5 (closed 2026-07-08): risk_stage.py now routes through sor_gated_family_load(family=\"judgment\", ...) instead of a hand-written inline branch",
         path="src/core/stages/risk_stage.py",
-        line=71,
+        line=73,
         must_contain='family="judgment"',
     ),
     Citation(
@@ -76,19 +76,19 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="PS-1: milestone_stage dependency load is the same isolated function Track B reuses",
         path="src/core/stages/milestone_stage.py",
-        line=277,
+        line=279,
         must_contain="def _load_current_dependencies",
     ),
     Citation(
         claim="Track B: MilestoneStage resolves the workitem.state authority family before selecting its reality or legacy path",
         path="src/core/stages/milestone_stage.py",
-        line=52,
+        line=55,
         must_contain='resolve_family_sor_mode(program_id, "workitem.state"',
     ),
     Citation(
         claim="Track E: report_health reuses optional pre-loaded reality and retains risk FactAssessments before projecting records",
         path="src/commands/report_health.py",
-        line=236,
+        line=239,
         must_contain="resolved_risk_assessments = tuple(resolved_reality.risks())",
     ),
     Citation(
@@ -100,7 +100,7 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="PS-1: report_scorecards loads ProgramReality dependencies once per newly visited program in its cross-program BFS",
         path="src/commands/report_scorecards.py",
-        line=406,
+        line=405,
         must_contain="a.record for a in ProgramReality.load(",
     ),
     Citation(
@@ -136,19 +136,19 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="PS-3: _MAX_INCREMENTAL_DELTA definition site (cited at both :26 and :213 across revisions)",
         path="src/core/ledger/program_views.py",
-        line=34,
+        line=37,
         must_contain="_MAX_INCREMENTAL_DELTA",
     ),
     Citation(
         claim="PS-1: all 8 ProgramReality family assessment accessors exist (1196-1217; risk accessor sampled here)",
         path="src/core/program_reality.py",
-        line=1199,
+        line=1200,
         must_contain="def risks",
     ),
     Citation(
         claim="PS-1: all 7 bridge appenders exist (836-925)",
         path="src/core/ledger/fact_bridge.py",
-        line=836,
+        line=838,
         must_contain="def append_bridged_risk_event",
     ),
     Citation(
@@ -160,7 +160,7 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="PS-10 / Track J: AI narrative context now derives a reality assessment summary from loaded ProgramReality, carried to blurb and executive-summary prompt context",
         path="src/commands/report_ai.py",
-        line=782,
+        line=785,
         must_contain="reality_assessments = build_reality_assessment_summary(program_reality)",
     ),
     Citation(
@@ -184,7 +184,7 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="PS-16: admin_fact_store_flip enforces AUTHORITY_FAMILIES via BadParameter",
         path="src/commands/admin_fact_store_flip.py",
-        line=107,
+        line=108,
         must_contain="AUTHORITY_FAMILIES",
     ),
     Citation(

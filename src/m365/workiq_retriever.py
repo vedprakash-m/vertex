@@ -172,6 +172,15 @@ class WorkIQRunBudget:
             deadlines.append(self._query_deadline)
         return min(deadlines)
 
+    def past_deadline(self) -> bool:
+        assert self.clock is not None
+        self._last_observed_at = self.clock()
+        if self._last_observed_at < self.absolute_deadline():
+            return False
+        if self._active_query is not None:
+            self.mark_incomplete(self._active_query, "cut_off")
+        return True
+
     def step_remaining(self) -> float:
         assert self.clock is not None
         remaining = self.retrieval_remaining()
@@ -338,6 +347,7 @@ class DeadlineBoundWorkIQBridge:
     last_workiq_payload: Any = field(default=None, init=False)
     last_workiq_received_at: float | None = field(default=None, init=False)
     last_workiq_late_response_usable: bool | None = field(default=None, init=False)
+    direct_session: Any = field(default=None, init=False)
     _query_errors: ContextVar[dict[str | None, str] | None] = field(init=False)
 
     def __post_init__(self) -> None:

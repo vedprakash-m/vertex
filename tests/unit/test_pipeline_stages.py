@@ -978,7 +978,8 @@ def test_render_stage_populates_render_outputs(repo_root: Path, tmp_path: Path) 
     render_ctx = RenderStage().execute(ai_ctx)
 
     assert render_ctx.render_state is not None
-    assert render_ctx.render_state.review_status_path.exists()
+    assert not render_ctx.render_state.review_status_path.exists()
+    assert render_ctx.render_state.report.review_status.issue_number == 1
     assert render_ctx.render_state.html_body
     assert render_ctx.render_state.markdown_body
     assert render_ctx.render_state.report.manifest_id

@@ -26,7 +26,7 @@ from src.core.governed_feedback_lifecycle import (
     load_feedback_observations,
     record_feedback_observation,
 )
-from src.core.models import ReportData
+from src.core.models import ReportData, RiskLevel
 from src.core.ncfl_extractor import extract_proposals
 from src.core.ncfl_proposal_store import get_proposals_path, stage_extracted_proposals
 from src.core.overrides_store import _resolve_artifact_edition
@@ -227,6 +227,28 @@ def record_governed_feedback_for_v2(
     except (OSError, ValueError) as error:
         return None, f"Governed feedback skipped: {error}"
     return path, None
+
+
+def confirm_additional_failures_for_report(
+    *,
+    overrides_document: Any,
+    report: ReportData,
+    workstream_data: tuple[WorkstreamData, ...],
+    manifest: Any,
+    ack_forecast: bool,
+    unresolved_scaffold_placeholders: dict[str, tuple[str, ...]],
+) -> tuple[str, ...]:
+    from src.commands.confirm_stages.validation import validate_decision_strip_ack
+    from src.commands.report import _build_top_items, _count_new_high_dimensions, _decision_strip_ack_required
+
+    return confirm_additional_failures(
+        overrides_document=overrides_document, report=report, workstream_data=workstream_data, manifest=manifest,
+        ack_forecast=ack_forecast, unresolved_scaffold_placeholders=unresolved_scaffold_placeholders,
+        build_top_items_fn=_build_top_items, count_new_high_dimensions_fn=_count_new_high_dimensions,
+        decision_strip_ack_required_fn=_decision_strip_ack_required,
+        validate_decision_strip_ack_fn=validate_decision_strip_ack,
+        risk_level_high=RiskLevel.HIGH, risk_level_blocked=RiskLevel.BLOCKED,
+    )
 
 
 def confirm_additional_failures(

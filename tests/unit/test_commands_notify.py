@@ -259,7 +259,7 @@ def _sample_items(as_of: datetime) -> tuple[WorkItem, ...]:
             title="Networking readiness gap",
             state="At Risk",
             assigned_to="Example Owner",
-            assigned_to_email="priya@example.com",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme\\Networking",
             iteration_path="FY26\\Sprint 20",
             target_date=date(2026, 5, 8),

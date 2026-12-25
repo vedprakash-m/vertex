@@ -33,7 +33,7 @@ def test_build_freshness_report_emits_core_findings() -> None:
             state="At Risk",
             risk_level=RiskLevel.MEDIUM,
             assigned_to="Example Owner",
-            assigned_to_email="priya@example.com",
+            assigned_to_email="rowan@example.com",
             changed_date=AS_OF - timedelta(days=2),
         ),
         _work_item(
@@ -70,7 +70,7 @@ def test_build_freshness_report_emits_core_findings() -> None:
             state="At Risk",
             risk_level=RiskLevel.MEDIUM,
             assigned_to="Example Owner",
-            assigned_to_email="priya@example.com",
+            assigned_to_email="rowan@example.com",
             changed_date=AS_OF - timedelta(days=1),
             description="WIP, updating soon",
         ),
@@ -79,7 +79,7 @@ def test_build_freshness_report_emits_core_findings() -> None:
             state="Active",
             target_date=date(2026, 5, 8),
             assigned_to="Example Owner",
-            assigned_to_email="priya@example.com",
+            assigned_to_email="rowan@example.com",
             changed_date=AS_OF - timedelta(days=2),
         ),
         _work_item(
@@ -151,7 +151,7 @@ def test_build_dri_summaries_groups_findings_by_owner() -> None:
             203,
             state="Active",
             assigned_to="Example Owner",
-            assigned_to_email="priya@example.com",
+            assigned_to_email="rowan@example.com",
             changed_date=AS_OF - timedelta(days=18),
         ),
     )
@@ -183,7 +183,7 @@ def test_build_dri_summaries_groups_findings_by_owner() -> None:
                     workstreams=(),
                 ),
                 ProgramPerson(
-                    email="priya@example.com",
+                    email="rowan@example.com",
                     display_name="Example Owner",
                     role=None,
                     workstreams=(),
@@ -197,8 +197,8 @@ def test_build_dri_summaries_groups_findings_by_owner() -> None:
     assert by_email["jordan@example.com"].open_count == 2
     assert by_email["jordan@example.com"].overdue_count == 1
     assert by_email["jordan@example.com"].stale_count == 1
-    assert by_email["priya@example.com"].dri_name == "Example Owner"
-    assert by_email["priya@example.com"].open_count == 1
+    assert by_email["rowan@example.com"].dri_name == "Example Owner"
+    assert by_email["rowan@example.com"].open_count == 1
 
 
 def test_build_dri_summaries_routes_non_responder_to_alternate_owner() -> None:
@@ -207,7 +207,7 @@ def test_build_dri_summaries_routes_non_responder_to_alternate_owner() -> None:
             301,
             state="Active",
             assigned_to="Example Owner",
-            assigned_to_email="priya@example.com",
+            assigned_to_email="rowan@example.com",
             changed_date=AS_OF - timedelta(days=18),
             area_path="Example\\Contoso\\Acme\\Deployment",
         ),
@@ -238,7 +238,7 @@ def test_build_dri_summaries_routes_non_responder_to_alternate_owner() -> None:
     summaries = build_dri_summaries(report, current_items, program_context=_program_context(alternate_owner="backup@example.com"))
 
     by_email = {summary.dri_email: summary for summary in summaries}
-    assert "priya@example.com" not in by_email
+    assert "rowan@example.com" not in by_email
     assert by_email["backup@example.com"].dri_name == "Vertex Maintainer"
     assert by_email["backup@example.com"].open_count == 1
     assert [finding.rule_id for finding in by_email["backup@example.com"].items] == ["FR-22", "FR-45"]
@@ -246,7 +246,7 @@ def test_build_dri_summaries_routes_non_responder_to_alternate_owner() -> None:
         finding.message for finding in by_email["backup@example.com"].items if finding.rule_id == "FR-45"
     )
     assert "Alternate owner: Vertex Maintainer <backup@example.com>" in routed_message
-    assert "backup for Example Owner <priya@example.com>" in routed_message
+    assert "backup for Example Owner <rowan@example.com>" in routed_message
 
 
 def test_build_dri_summaries_flags_missing_alternate_for_non_responder() -> None:
@@ -255,7 +255,7 @@ def test_build_dri_summaries_flags_missing_alternate_for_non_responder() -> None
             302,
             state="Active",
             assigned_to="Example Owner",
-            assigned_to_email="priya@example.com",
+            assigned_to_email="rowan@example.com",
             changed_date=AS_OF - timedelta(days=18),
         ),
     )
@@ -278,8 +278,8 @@ def test_build_dri_summaries_flags_missing_alternate_for_non_responder() -> None
     summaries = build_dri_summaries(report, current_items, program_context=_program_context(alternate_owner=None))
 
     by_email = {summary.dri_email: summary for summary in summaries}
-    assert by_email["priya@example.com"].dri_name == "Example Owner"
-    assert by_email["priya@example.com"].items[0].message.endswith("Owner on PTO — no alternate assigned.")
+    assert by_email["rowan@example.com"].dri_name == "Example Owner"
+    assert by_email["rowan@example.com"].items[0].message.endswith("Owner on PTO — no alternate assigned.")
 
 
 def test_build_freshness_report_emits_non_responder_findings_from_previous_notify() -> None:
@@ -288,7 +288,7 @@ def test_build_freshness_report_emits_non_responder_findings_from_previous_notif
             303,
             state="Active",
             assigned_to="Example Owner",
-            assigned_to_email="priya@example.com",
+            assigned_to_email="rowan@example.com",
             changed_date=AS_OF - timedelta(days=5),
             area_path="Example\\Contoso\\Acme\\Deployment",
         ),
@@ -306,7 +306,7 @@ def test_build_freshness_report_emits_non_responder_findings_from_previous_notif
             items=(
                 NotifiedWorkItemState(
                     work_item_id=303,
-                    dri_email="priya@example.com",
+                    dri_email="rowan@example.com",
                     notified_at=AS_OF - timedelta(days=2),
                 ),
             ),
@@ -327,7 +327,7 @@ def test_build_freshness_report_skips_non_responder_after_response_activity() ->
             304,
             state="Active",
             assigned_to="Example Owner",
-            assigned_to_email="priya@example.com",
+            assigned_to_email="rowan@example.com",
             changed_date=AS_OF - timedelta(days=5),
             comments=(
                 _comment(304, 1, AS_OF - timedelta(days=1), "Updated mitigation and next steps"),
@@ -347,7 +347,7 @@ def test_build_freshness_report_skips_non_responder_after_response_activity() ->
             items=(
                 NotifiedWorkItemState(
                     work_item_id=304,
-                    dri_email="priya@example.com",
+                    dri_email="rowan@example.com",
                     notified_at=AS_OF - timedelta(days=2),
                 ),
             ),
@@ -401,7 +401,7 @@ def test_build_freshness_report_emits_ghost_change_when_workstream_blurb_is_unch
             state="Active",
             target_date=date(2026, 5, 20),
             assigned_to="Example Owner",
-            assigned_to_email="priya@example.com",
+            assigned_to_email="rowan@example.com",
             changed_date=AS_OF - timedelta(days=1),
             area_path="Example\\Contoso\\Acme\\Deployment",
         ),
@@ -441,7 +441,7 @@ def test_build_freshness_report_emits_copy_paste_warning_from_previous_issue_tex
             306,
             state="Active",
             assigned_to="Example Owner",
-            assigned_to_email="priya@example.com",
+            assigned_to_email="rowan@example.com",
             changed_date=AS_OF - timedelta(days=1),
             description="<p>Rolled to 10 percent monitoring with no new blockers.</p>",
             revisions=(
@@ -481,7 +481,7 @@ def test_build_freshness_report_emits_data_unavailable_when_activity_timestamp_i
             title="Work item 307",
             state="Active",
             assigned_to="Example Owner",
-            assigned_to_email="priya@example.com",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme\\Deployment",
             iteration_path="FY26\\Sprint 20",
             target_date=None,
@@ -615,14 +615,14 @@ def _program_context(alternate_owner: str | None) -> NarrativeProgramContext:
                 name="Acme",
                 aliases=("acme",),
                 area_paths=("Example\\Contoso\\Acme",),
-                dri_email="priya@example.com",
+                dri_email="rowan@example.com",
                 alternate_owner=alternate_owner,
                 description=None,
             ),
         ),
         people=(
             ProgramPerson(
-                email="priya@example.com",
+                email="rowan@example.com",
                 display_name="Example Owner",
                 role=None,
                 workstreams=("Acme",),

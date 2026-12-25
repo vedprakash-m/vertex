@@ -51,9 +51,30 @@ from src.core.source_candidate_store import SourceCandidateStore, candidate_evid
 from src.core.source_models import SourceKind
 from src.core.trajectory import read_trajectory
 from src.m365.agency_bridge import AgencyBridge, AgencyCapabilities
+from tests.support.gather_config_fixture import GATHER_ADO_YAML, install_gather_config_fixture, seed_gather_program
 
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _legacy_bridge_harness(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(gather, "WorkIQDirectSession", lambda: None)
+    install_gather_config_fixture(monkeypatch, tmp_path)
+
+
+def test_facts_only_routes_to_unstamped_batched_finalization(tmp_path: Path, monkeypatch) -> None:
+    calls = []
+    seed_gather_program(tmp_path)
+    monkeypatch.setattr(gather, "PROGRAMS_ROOT", tmp_path)
+    monkeypatch.setattr(
+        gather, "_compute_and_persist_plane1_changes",
+        lambda *args: calls.append(args),
+    )
+    result = runner.invoke(app, ["gather", "--program", "acme", "--facts-only"])
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1 and calls[0][:2] == ("acme", tmp_path)
+    assert "Facts-only mirror complete" in result.output
 
 
 def test_semantic_gather_exit_codes_distinguish_optional_and_required_degradation() -> None:
@@ -195,8 +216,8 @@ def test_gather_command_is_idempotent_for_repeated_ado_runs(monkeypatch, tmp_pat
     revision = Revision(
         work_item_id=1234,
         rev_number=7,
-        changed_by="priya@example.com",
-        changed_by_email="priya@example.com",
+        changed_by="rowan@example.com",
+        changed_by_email="rowan@example.com",
         changed_date=datetime(2026, 5, 8, 9, 0, tzinfo=timezone.utc),
         fields_changed={
             "Microsoft.VSTS.Scheduling.TargetDate": ("2026-05-10", "2026-05-17"),
@@ -208,8 +229,8 @@ def test_gather_command_is_idempotent_for_repeated_ado_runs(monkeypatch, tmp_pat
         type="Feature",
         title="Ramp checkpoint",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
@@ -461,6 +482,7 @@ def test_gather_command_daily_cadence_enables_reduced_profile(monkeypatch) -> No
         "source_export_counts": {},
         "use_structured_runner": False,
         "progress_callback": captured["kwargs"]["progress_callback"],
+        "finish_trace": None,
     }
 
 
@@ -568,6 +590,7 @@ def test_gather_command_weekly_cadence_enables_full_profile(monkeypatch) -> None
         "source_export_counts": {},
         "use_structured_runner": False,
         "progress_callback": captured["kwargs"]["progress_callback"],
+        "finish_trace": None,
     }
 
 
@@ -755,8 +778,8 @@ def test_gather_command_can_refresh_dependency_scout(monkeypatch, tmp_path: Path
         type="Feature",
         title="Ramp checkpoint",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
@@ -825,8 +848,8 @@ def test_gather_command_uses_sqlite_stores_when_program_configured(monkeypatch, 
     revision = Revision(
         work_item_id=1234,
         rev_number=7,
-        changed_by="priya@example.com",
-        changed_by_email="priya@example.com",
+        changed_by="rowan@example.com",
+        changed_by_email="rowan@example.com",
         changed_date=datetime(2026, 5, 8, 9, 0, tzinfo=timezone.utc),
         fields_changed={
             "Microsoft.VSTS.Scheduling.TargetDate": ("2026-05-10", "2026-05-17"),
@@ -838,8 +861,8 @@ def test_gather_command_uses_sqlite_stores_when_program_configured(monkeypatch, 
         type="Feature",
         title="Ramp checkpoint",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
@@ -977,7 +1000,7 @@ def test_gather_program_auto_archives_using_retention_policy_when_authored(monke
             'retention_days:\n'
             '  default: 365\n'
             '  manual: 30\n'
-        ),
+        ) + GATHER_ADO_YAML,
         encoding="utf-8",
     )
 
@@ -1119,8 +1142,8 @@ def test_gather_program_dedupes_extracted_actions_across_repeated_runs(monkeypat
     revision = Revision(
         work_item_id=1234,
         rev_number=7,
-        changed_by="priya@example.com",
-        changed_by_email="priya@example.com",
+        changed_by="rowan@example.com",
+        changed_by_email="rowan@example.com",
         changed_date=datetime(2026, 5, 8, 9, 0, tzinfo=timezone.utc),
         fields_changed={"System.State": ("Proposed", "Active")},
     )
@@ -1129,8 +1152,8 @@ def test_gather_program_dedupes_extracted_actions_across_repeated_runs(monkeypat
         type="Feature",
         title="Ramp checkpoint",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
@@ -1154,8 +1177,8 @@ def test_gather_program_dedupes_extracted_actions_across_repeated_runs(monkeypat
             ActionItem(
                 id="action-1",
                 program_id=program_id,
-                text="Follow up with Priya",
-                owner_alias="priya",
+                text="Follow up with Rowan",
+                owner_alias="rowan",
                 due_date=date(2026, 5, 20),
                 status=ActionStatus.PROPOSED,
                 source_signal_id=signals[0].id,
@@ -1265,8 +1288,8 @@ def test_refresh_contradiction_state_wires_dependencies_into_contradiction_packe
         type="Feature",
         title="Dependency wiring case",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="One\\Demo\\Deployment",
         iteration_path="Sprint 1",
         target_date=None,
@@ -1444,9 +1467,9 @@ def test_compute_and_persist_plane1_changes_reads_plane1_state_from_program_fact
     monkeypatch.setattr(
         gather,
         "persist_program_fact_snapshot",
-        lambda snapshot, *, recorded_at, db_root=None: captured.setdefault(
+        lambda snapshot, *, recorded_at, db_root=None, batch=False: captured.setdefault(
             "persist_args",
-            {"snapshot": snapshot, "recorded_at": recorded_at, "db_root": db_root},
+            {"snapshot": snapshot, "recorded_at": recorded_at, "db_root": db_root, "batch": batch},
         ),
     )
     monkeypatch.setattr(
@@ -1503,6 +1526,7 @@ def test_compute_and_persist_plane1_changes_reads_plane1_state_from_program_fact
             "snapshot": sentinel_snapshot,
             "recorded_at": gathered_at,
             "db_root": programs_root.parent / "vertex-db",
+            "batch": True,
         },
         "write_args": {"program_id": "acme", "snapshot": current_snapshot, "programs_root": programs_root},
     }
@@ -1538,8 +1562,8 @@ def test_gather_program_writes_freshness_signals_for_all_active_items(monkeypatc
         type="Feature",
         title="Ramp checkpoint",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
@@ -1550,8 +1574,8 @@ def test_gather_program_writes_freshness_signals_for_all_active_items(monkeypatc
             Revision(
                 work_item_id=1234,
                 rev_number=7,
-                changed_by="priya@example.com",
-                changed_by_email="priya@example.com",
+                changed_by="rowan@example.com",
+                changed_by_email="rowan@example.com",
                 changed_date=datetime(2026, 5, 8, 9, 0, tzinfo=timezone.utc),
                 fields_changed={"System.State": ("Proposed", "Active")},
             )
@@ -1648,8 +1672,8 @@ def test_gather_program_refreshes_contradiction_cache(monkeypatch, tmp_path: Pat
         type="Feature",
         title="Deployment chunking",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="One\\Demo\\Deployment",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 6, 10),
@@ -1671,7 +1695,7 @@ def test_gather_program_refreshes_contradiction_cache(monkeypatch, tmp_path: Pat
             text="Expected by 2026-06-01",
             entity_refs=("WI:1234",),
             claim_date=date(2026, 5, 20),
-            owner_alias="priya",
+            owner_alias="rowan",
             due_date=date(2026, 6, 1),
         ),
         programs_root=programs_root,
@@ -1728,8 +1752,8 @@ def test_gather_program_proposes_delivery_date_hypotheses_from_open_claims(monke
         type="Feature",
         title="Deployment chunking",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="One\\Demo\\Deployment",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 6, 10),
@@ -1751,7 +1775,7 @@ def test_gather_program_proposes_delivery_date_hypotheses_from_open_claims(monke
             text="Expected by 2026-06-01",
             entity_refs=("WI:1234",),
             claim_date=date(2026, 5, 20),
-            owner_alias="priya",
+            owner_alias="rowan",
             due_date=date(2026, 6, 1),
         ),
         programs_root=programs_root,
@@ -1789,7 +1813,7 @@ def test_run_hypothesis_proposers_uses_registered_runner(monkeypatch, tmp_path: 
             text="Expected by 2026-06-01",
             entity_refs=("WI:1234",),
             claim_date=date(2026, 5, 20),
-            owner_alias="priya",
+            owner_alias="rowan",
             due_date=date(2026, 6, 1),
         ),
         programs_root=programs_root,
@@ -1842,8 +1866,8 @@ def test_gather_program_emits_ado_comment_signals(monkeypatch, tmp_path: Path) -
         type="Feature",
         title="Ramp checkpoint",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
@@ -1855,8 +1879,8 @@ def test_gather_program_emits_ado_comment_signals(monkeypatch, tmp_path: Path) -
             Comment(
                 work_item_id=1234,
                 comment_id=42,
-                created_by="Priya",
-                created_by_email="priya@example.com",
+                created_by="Rowan",
+                created_by_email="rowan@example.com",
                 created_date=datetime(2026, 5, 10, 7, 0, tzinfo=timezone.utc),
                 text="ExampleNetwork gap resolved per 5/20 call.",
             )
@@ -1885,7 +1909,7 @@ def test_gather_program_emits_ado_comment_signals(monkeypatch, tmp_path: Path) -
     assert signals[0].metadata is not None
     assert signals[0].metadata["work_item_id"] == 1234
     assert signals[0].metadata["comment_id"] == 42
-    assert signals[0].metadata["author"] == "Priya"
+    assert signals[0].metadata["author"] == "Rowan"
     assert signals[0].metadata["signal_class"] == SignalClass.STATUS.value
 
 
@@ -4176,7 +4200,7 @@ def test_gather_program_uses_uil_kusto_path_when_enabled(monkeypatch, tmp_path: 
                                 "    discovery_threshold_hours: 24",
                                 "    ttl_days: 30",
                         ]
-                ),
+                ) + "\n" + GATHER_ADO_YAML,
                 encoding="utf-8",
         )
         monkeypatch.setenv("VERTEX_DB_PATH", str(tmp_path / "db"))
@@ -4476,7 +4500,7 @@ def test_gather_program_falls_back_to_legacy_ado_when_uil_env_enabled_but_channe
 
         gather_state = load_gather_state("demo", programs_root=programs_root)
 
-        # With UIL env enabled but no channel configured (no program.yaml),
+        # With UIL enabled but no ADO channel binding configured,
         # _resolve_uil_channel_binding_for_gather returns None → no items loaded.
         assert artifacts.scanned_items == 0
         assert artifacts.ado_calls == 0
@@ -6764,7 +6788,7 @@ def test_gather_program_passes_participant_aliases_to_discovery_router(monkeypat
                         "snippet": "This discovery should carry participant aliases.",
                         "sender": {"emailAddress": {"address": "operator@example.com"}},
                         "toRecipients": [
-                            {"emailAddress": {"address": "priya@example.com"}},
+                            {"emailAddress": {"address": "rowan@example.com"}},
                             {"emailAddress": {"address": "operator@example.com"}},
                         ],
                         "receivedDateTime": "2026-05-10T09:00:00Z",
@@ -6788,7 +6812,7 @@ def test_gather_program_passes_participant_aliases_to_discovery_router(monkeypat
         m365_topic_router=_CapturingRouter(),
     )
 
-    assert captured["participant_aliases"] == ("operator", "priya")
+    assert captured["participant_aliases"] == ("operator", "rowan")
 
 
 def test_gather_program_augments_discovery_profiles_with_dependency_owner_aliases(monkeypatch, tmp_path: Path) -> None:
@@ -6805,7 +6829,7 @@ people:
     display_name: Example Person 1
     role: dependency_owner
     workstreams: [Store rollout]
-""".strip(),
+""".strip() + "\n" + GATHER_ADO_YAML,
         encoding="utf-8",
     )
 
@@ -7045,7 +7069,7 @@ def test_gather_program_uses_participant_aliases_in_deterministic_discovery_rout
     )
     workstreams = (
         Workstream(id="acme", name="Store rollout", pm_owner="operator", signal_sources=WorkstreamSignalSources(workiq_keywords=("example_network",))),
-        Workstream(id="contoso", name="Device delivery", pm_owner="priya", signal_sources=WorkstreamSignalSources(workiq_keywords=("exu",))),
+        Workstream(id="contoso", name="Device delivery", pm_owner="rowan", signal_sources=WorkstreamSignalSources(workiq_keywords=("exu",))),
     )
     bridge = _FakeWorkIQBridge(
         responses={
@@ -7060,7 +7084,7 @@ def test_gather_program_uses_participant_aliases_in_deterministic_discovery_rout
                         "threadId": "observed-email-thread-7",
                         "subject": "General sync follow-up",
                         "snippet": "No configured keywords are present in this discovery payload.",
-                        "sender": {"emailAddress": {"address": "priya@example.com"}},
+                        "sender": {"emailAddress": {"address": "rowan@example.com"}},
                         "receivedDateTime": "2026-05-10T09:00:00Z",
                     }
                 ]
@@ -7086,7 +7110,7 @@ def test_gather_program_uses_participant_aliases_in_deterministic_discovery_rout
 
     assert observed.inferred_workstream == "contoso"
     assert observed.confidence == 0.15
-    assert "participant aliases ('priya',)" in (observed.routing_reasoning or "")
+    assert "participant aliases ('rowan',)" in (observed.routing_reasoning or "")
 
 
 def test_gather_program_uses_area_path_anchors_in_deterministic_discovery_routing(monkeypatch, tmp_path: Path) -> None:
@@ -7702,7 +7726,7 @@ def test_gather_program_reroutes_tracked_low_confidence_registry_threads_when_fr
                         "subject": "EXD pilot readiness thread",
                         "snippet": "EXD pilot execution remains blocked for Example\\Contoso\\Contoso\\Networking.",
                         "sender": {"emailAddress": {"address": "operator@example.com"}},
-                        "toRecipients": [{"emailAddress": {"address": "priya@example.com"}}],
+                        "toRecipients": [{"emailAddress": {"address": "rowan@example.com"}}],
                         "receivedDateTime": "2026-05-10T09:00:00Z",
                     }
                 ]
@@ -7737,11 +7761,11 @@ def test_gather_program_reroutes_tracked_low_confidence_registry_threads_when_fr
     assert rerouted.confidence == 0.83
     assert rerouted.confidence_source == "router"
     assert rerouted.routing_reasoning == "Fresh thread hit aligns with Contoso pilot execution."
-    assert captured["participant_aliases"] == ("operator", "priya")
+    assert captured["participant_aliases"] == ("operator", "rowan")
     assert tracked_signal.workstream_id == "contoso"
     assert tracked_signal.entity_refs == ("WS:contoso",)
     assert tracked_signal.metadata is not None
-    assert tracked_signal.metadata["participant_aliases"] == "operator,priya"
+    assert tracked_signal.metadata["participant_aliases"] == "operator,rowan"
     assert tracked_signal.metadata["routed_workstream_id"] == "contoso"
 
 
@@ -7847,7 +7871,7 @@ def test_reroute_low_confidence_registry_artifacts_skips_recently_rejected_threa
                 text="EXD pilot execution remains blocked for Example\\Contoso\\Contoso\\Networking.",
                 raw_ref="workiq:email:tracked-mail-rejected",
                 confidence=Confidence.MEDIUM,
-                metadata={"participant_aliases": "operator,priya", "message_id": "tracked-mail-rejected"},
+                metadata={"participant_aliases": "operator,rowan", "message_id": "tracked-mail-rejected"},
                 thread_id="tracked-thread-rejected",
             ),
         ),
@@ -8086,7 +8110,7 @@ def test_gather_program_routes_unanchored_workiq_hits_before_falling_back_to_que
                         "threadId": "unanchored-thread-1",
                         "subject": "Pilot readiness follow-up",
                         "snippet": "Contoso validation remains blocked even though no work item ID was cited.",
-                        "sender": {"emailAddress": {"address": "priya@example.com"}},
+                        "sender": {"emailAddress": {"address": "rowan@example.com"}},
                         "toRecipients": [{"emailAddress": {"address": "operator@example.com"}}],
                         "receivedDateTime": "2026-05-10T09:00:00Z",
                     }
@@ -8116,7 +8140,7 @@ def test_gather_program_routes_unanchored_workiq_hits_before_falling_back_to_que
     signals = read_signals("acme", programs_root=programs_root)
     observed = next(signal for signal in signals if signal.thread_id == "unanchored-thread-1")
 
-    assert captured["participant_aliases"] == ("priya", "operator")
+    assert captured["participant_aliases"] == ("rowan", "operator")
     assert observed.workstream_id == "contoso"
     assert observed.entity_refs == ("WS:contoso",)
     assert observed.metadata is not None
@@ -11050,8 +11074,8 @@ def test_gather_program_records_frozen_sprint_query_state_history(monkeypatch, t
         type="Feature",
         title="Checkpoint A",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\Sprint 24",
         target_date=date(2026, 5, 16),
@@ -11337,8 +11361,8 @@ def test_load_sprint_signals_summarizes_current_iteration_metrics(monkeypatch) -
             type="Feature",
             title="Checkpoint A",
             state="Active",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -11354,8 +11378,8 @@ def test_load_sprint_signals_summarizes_current_iteration_metrics(monkeypatch) -
             type="Feature",
             title="Checkpoint B",
             state="Closed",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -11395,7 +11419,7 @@ def test_load_sprint_signals_summarizes_current_iteration_metrics(monkeypatch) -
             self.calls.append(("list_iteration_capacities", iteration_id))
             return [
                 {
-                    "teamMember": {"displayName": "Priya"},
+                    "teamMember": {"displayName": "Rowan"},
                     "activities": [
                         {"name": "Development", "capacityPerDay": 4},
                         {"name": "Design", "capacityPerDay": 2},
@@ -11487,8 +11511,8 @@ def test_load_sprint_signals_records_current_sprint_burndown_history(monkeypatch
             type="Feature",
             title="Checkpoint A",
             state="Active",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -11504,8 +11528,8 @@ def test_load_sprint_signals_records_current_sprint_burndown_history(monkeypatch
             type="Feature",
             title="Checkpoint B",
             state="Closed",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -11640,8 +11664,8 @@ def test_load_sprint_signals_falls_back_to_item_scoped_snapshot_queries(monkeypa
             type="Feature",
             title="Checkpoint A",
             state="Active",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -11745,8 +11769,8 @@ def test_load_sprint_signals_records_recent_snapshot_throughput(monkeypatch) -> 
             type="Feature",
             title="Checkpoint A",
             state="Closed",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -11762,8 +11786,8 @@ def test_load_sprint_signals_records_recent_snapshot_throughput(monkeypatch) -> 
             type="Feature",
             title="Checkpoint B",
             state="Closed",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -11889,8 +11913,8 @@ def test_load_sprint_signals_records_previous_iteration_open_comparison(monkeypa
             type="Feature",
             title="Checkpoint A",
             state="Active",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -11906,8 +11930,8 @@ def test_load_sprint_signals_records_previous_iteration_open_comparison(monkeypa
             type="Feature",
             title="Checkpoint B",
             state="Closed",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -12060,8 +12084,8 @@ def test_load_sprint_signals_records_previous_iteration_throughput_comparison(mo
             type="Feature",
             title="Checkpoint A",
             state="Closed",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -12077,8 +12101,8 @@ def test_load_sprint_signals_records_previous_iteration_throughput_comparison(mo
             type="Feature",
             title="Checkpoint B",
             state="Closed",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -12245,8 +12269,8 @@ def test_load_sprint_signals_records_previous_iteration_history(monkeypatch) -> 
             type="Feature",
             title="Checkpoint A",
             state="Closed",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -12262,8 +12286,8 @@ def test_load_sprint_signals_records_previous_iteration_history(monkeypatch) -> 
             type="Feature",
             title="Checkpoint B",
             state="Closed",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -12440,8 +12464,8 @@ def test_load_sprint_signals_records_snapshot_backed_three_sprint_history_summar
             type="Feature",
             title="Checkpoint A",
             state="Closed",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -12457,8 +12481,8 @@ def test_load_sprint_signals_records_snapshot_backed_three_sprint_history_summar
             type="Feature",
             title="Checkpoint B",
             state="Closed",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -12474,8 +12498,8 @@ def test_load_sprint_signals_records_snapshot_backed_three_sprint_history_summar
             type="Feature",
             title="Checkpoint C",
             state="Closed",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -12755,8 +12779,8 @@ def test_load_sprint_signals_records_snapshot_backed_broader_historical_sprint_w
             type="Feature",
             title="Checkpoint A",
             state="Closed",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -13042,8 +13066,8 @@ def test_load_sprint_signals_degrades_when_capacity_query_fails(monkeypatch) -> 
             type="Feature",
             title="Checkpoint A",
             state="Active",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -13132,8 +13156,8 @@ def test_load_sprint_signals_uses_team_specific_iterations_when_configured(monke
             type="Feature",
             title="Acme checkpoint",
             state="Active",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
@@ -13206,7 +13230,7 @@ def test_load_sprint_signals_uses_team_specific_iterations_when_configured(monke
             if team == "Acme Team":
                 return [
                     {
-                        "teamMember": {"displayName": "Priya"},
+                        "teamMember": {"displayName": "Rowan"},
                         "activities": [{"name": "Development", "capacityPerDay": 6}],
                         "daysOff": [],
                     }
@@ -13352,8 +13376,8 @@ def test_gather_program_writes_extracted_proposed_decisions(monkeypatch, tmp_pat
         work_item_id=1234,
         rev_number=2,
         changed_date=datetime(2026, 5, 10, 8, 0, tzinfo=timezone.utc),
-        changed_by="Priya",
-        changed_by_email="priya@example.com",
+        changed_by="Rowan",
+        changed_by_email="rowan@example.com",
         fields_changed={"System.History": (None, "LT approved the guarded rollout for WI:1234.")},
     )
     item = WorkItem(
@@ -13361,8 +13385,8 @@ def test_gather_program_writes_extracted_proposed_decisions(monkeypatch, tmp_pat
         type="Feature",
         title="Ramp checkpoint",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
@@ -13395,7 +13419,7 @@ def test_gather_program_writes_extracted_proposed_decisions(monkeypatch, tmp_pat
                 decision="LT approved the guarded rollout for WI:1234.",
                 rationale=None,
                 alternatives_considered=(),
-                decided_by="priya",
+                decided_by="rowan",
                 decision_date=signals[0].timestamp.date(),
                 status=DecisionStatus.PROPOSED,
                 superseded_by=None,
@@ -16382,8 +16406,8 @@ def test_gather_program_runs_background_synthesis_for_triggered_workstream(monke
         type="Feature",
         title="Ramp checkpoint",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
@@ -16539,7 +16563,7 @@ def test_gather_program_appends_ai_extracted_actions_when_ai_is_enabled(monkeypa
         program_id="acme",
         workstream_id="acme",
         entity_refs=("WI:1234",),
-        text="Priya will follow up on the ramp packet by 2026-05-20.",
+        text="Rowan will follow up on the ramp packet by 2026-05-20.",
         raw_ref=None,
         confidence=Confidence.MEDIUM,
         metadata={"sender_alias": "alex"},
@@ -16550,8 +16574,8 @@ def test_gather_program_appends_ai_extracted_actions_when_ai_is_enabled(monkeypa
         type="Feature",
         title="Ramp checkpoint",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
@@ -16589,7 +16613,7 @@ def test_gather_program_appends_ai_extracted_actions_when_ai_is_enabled(monkeypa
                 id="ai-action-1",
                 program_id=program.id,
                 text="Follow up on the ramp packet",
-                owner_alias="priya",
+                owner_alias="rowan",
                 due_date=date(2026, 5, 20),
                 status=ActionStatus.PROPOSED,
                 source_signal_id=signals[0].id,
@@ -16639,8 +16663,8 @@ def test_gather_program_skips_ai_action_extractor_when_ai_is_disabled(monkeypatc
         type="Feature",
         title="Ramp checkpoint",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
@@ -16693,8 +16717,8 @@ def test_evaluate_background_synthesis_triggers_detects_leakage_and_eta_slips(mo
         type="Feature",
         title="Ramp checkpoint",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
@@ -16710,9 +16734,9 @@ def test_evaluate_background_synthesis_triggers_detects_leakage_and_eta_slips(mo
         "src.commands.gather_pipeline.projection_stage.load_item_trajectories",
         lambda program_id, items, programs_root, storage_backend="file": {
             1234: (
-                TrajectoryPoint(date=date(2026, 5, 1), state="Active", assigned_to="Priya", target_date=date(2026, 5, 10), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
-                TrajectoryPoint(date=date(2026, 5, 3), state="Active", assigned_to="Priya", target_date=date(2026, 5, 12), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
-                TrajectoryPoint(date=date(2026, 5, 5), state="Active", assigned_to="Priya", target_date=date(2026, 5, 15), risk_level=RiskLevel.HIGH, area_path="Example\\Contoso\\Acme"),
+                TrajectoryPoint(date=date(2026, 5, 1), state="Active", assigned_to="Rowan", target_date=date(2026, 5, 10), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
+                TrajectoryPoint(date=date(2026, 5, 3), state="Active", assigned_to="Rowan", target_date=date(2026, 5, 12), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
+                TrajectoryPoint(date=date(2026, 5, 5), state="Active", assigned_to="Rowan", target_date=date(2026, 5, 15), risk_level=RiskLevel.HIGH, area_path="Example\\Contoso\\Acme"),
             )
         },
     )
@@ -16739,9 +16763,9 @@ def test_evaluate_background_synthesis_triggers_detects_leakage_and_eta_slips(mo
         resolve_workstream_id=lambda area_path, workstreams: "acme",
         trajectories_by_item={
             1234: (
-                TrajectoryPoint(date=date(2026, 5, 1), state="Active", assigned_to="Priya", target_date=date(2026, 5, 10), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
-                TrajectoryPoint(date=date(2026, 5, 3), state="Active", assigned_to="Priya", target_date=date(2026, 5, 12), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
-                TrajectoryPoint(date=date(2026, 5, 5), state="Active", assigned_to="Priya", target_date=date(2026, 5, 15), risk_level=RiskLevel.HIGH, area_path="Example\\Contoso\\Acme"),
+                TrajectoryPoint(date=date(2026, 5, 1), state="Active", assigned_to="Rowan", target_date=date(2026, 5, 10), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
+                TrajectoryPoint(date=date(2026, 5, 3), state="Active", assigned_to="Rowan", target_date=date(2026, 5, 12), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
+                TrajectoryPoint(date=date(2026, 5, 5), state="Active", assigned_to="Rowan", target_date=date(2026, 5, 15), risk_level=RiskLevel.HIGH, area_path="Example\\Contoso\\Acme"),
             )
         },
     )
@@ -16766,7 +16790,7 @@ def test_has_sustained_low_vitality_without_history_when_no_items_are_fresh() ->
     scores = (
         VitalityScore(
             work_item_id=1,
-            owner_alias="priya",
+            owner_alias="rowan",
             workstream_id="acme",
             freshness_days=21,
             freshness_grade="red",

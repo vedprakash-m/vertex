@@ -149,6 +149,7 @@ class _DraftAIContext:
     # prompt lines via reality_context_lines() inside the context builders below.
     reality_assessments: RealityAssessmentSummary | None = None
     program_reality: ProgramReality | None = None
+    carry_forward_prose: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -795,6 +796,7 @@ def _load_draft_ai_context(
         as_of=signal_context.as_of,
         reality_assessments=reality_assessments,
         program_reality=program_reality,
+        carry_forward_prose=bundle.config.edition.carry_forward_prose,
     )
 
 
@@ -934,7 +936,6 @@ def _synthesize_v2_ai_content(
         metadata={"run_budget_usd": bundle.config.ai.budget_usd_per_run},
     )
     budget_per_client = _report_ai_budget_per_client(bundle)
-
     confirmed_exec_facts: tuple[Any, ...] | None = None
     exec_items = items
     exec_deltas = deltas
@@ -1147,8 +1148,9 @@ def _synthesize_v2_ai_content(
         seeded_sections += 1
 
     if seeded_sections:
+        sources = "rolling summaries and approved signals" if ai_context.carry_forward_prose else "approved signals"
         warnings.append(
-            f"AI filled {seeded_sections} empty narrative section(s) from rolling summaries and approved signals."
+            f"AI filled {seeded_sections} empty narrative section(s) from {sources}."
         )
 
     ai_calls, ai_cost_usd, ai_cost_by_model = _report_ai_usage(client_cache)
@@ -1180,7 +1182,7 @@ def _section_ai_context_lines(
     lines.extend(
         f"Rolling summary [{workstream_id}]: {ai_context.rolling_summaries[workstream_id]}"
         for workstream_id in workstream_ids
-        if workstream_id in ai_context.rolling_summaries
+        if ai_context.carry_forward_prose and workstream_id in ai_context.rolling_summaries
     )
     lines.extend(_leadership_reader_context_lines(program_context))
     lines.extend(reality_lines[1:])
@@ -1549,7 +1551,7 @@ def _exec_ai_context_lines(
     lines = [
         f"Rolling summary [{workstream_id}]: {summary}"
         for workstream_id, summary in sorted(ai_context.rolling_summaries.items())
-        if summary.strip()
+        if ai_context.carry_forward_prose and summary.strip()
     ]
     # Track J (PR-11b): reality-substrate confidence so the exec summary does not
     # contradict the structured tables' trust badges. Surfaced early (high-signal).

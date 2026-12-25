@@ -1,4 +1,6 @@
 from __future__ import annotations
+from src.core.gather_unfinished import require_finished_gather, warn_edition
+from src.core.exceptions import ConfigError
 
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -16,6 +18,7 @@ from src.core.snapshot_store import ARCHIVE_ROOT
 from src.core.overrides_store import load_overrides, merge_overrides
 from src.core.evidence_engine import build_evidence
 from src.core.trusted_baseline_store import load_trusted_baseline_issue
+from src.core.workspace_paths import REPO_ROOT, resolve_command_report_workspace_roots
 
 app = typer.Typer(help="Vertex narrative delta hints commands.")
 
@@ -33,9 +36,12 @@ def hints_command(
     if ctx.invoked_subcommand is not None:
         return
 
-    resolved_reports_root = REPORTS_ROOT
-    resolved_archive_root = ARCHIVE_ROOT
-    programs_root = resolved_reports_root.parent / "programs"
+    programs_root, resolved_reports_root, resolved_archive_root = resolve_command_report_workspace_roots(
+        reports_root=REPORTS_ROOT if REPORTS_ROOT != REPO_ROOT / "reports" else None,
+        archive_root=ARCHIVE_ROOT if ARCHIVE_ROOT != REPO_ROOT / "archive" else None,
+    )
+    if not interactive and (warning := warn_edition(edition, programs_root)):
+        typer.echo(warning, err=True)
     current_time = datetime.now(timezone.utc)
 
     # 1. Load the program/edition bundle
@@ -44,6 +50,7 @@ def hints_command(
             edition,
             reports_root=resolved_reports_root,
             programs_root=programs_root,
+            editions_root=programs_root.parent / "editions",
         )
     except Exception as e:
         typer.secho(f"Failed to load bundle for edition '{edition}': {e}", fg=typer.colors.RED, err=True)
@@ -51,6 +58,12 @@ def hints_command(
 
     bundle = load_result.bundle
     program_id = bundle.program.id  # use program_id (e.g. "acme") not edition (e.g. "acme_weekly")
+    try:
+        mark = require_finished_gather(program_id, programs_root)
+    except ConfigError as error:
+        mark = None
+        if interactive:
+            typer.echo(str(error), err=True)
 
     # 2. Resolve issue number
     archive_index = read_archive_index(edition, archive_root=resolved_archive_root)
@@ -86,6 +99,7 @@ def hints_command(
             edition,
             before_issue_number=resolved_issue_number,
             programs_root=programs_root,
+            editions_root=programs_root.parent / "editions",
         )
         previous_snapshot, previous_issue_number = report_command_helpers._load_previous_snapshot(
             edition,
@@ -246,6 +260,7 @@ def hints_command(
             choice = typer.prompt("  Decision? (a)ccept, (r)eject, (m)odify, (s)kip", default="a").strip().lower()
             
             if choice == "a":
+                require_finished_gather(program_id, programs_root, since=mark)
                 proposal = HintProposal(
                     hint_id=hint.hint_id,
                     edition=edition,
@@ -274,6 +289,7 @@ def hints_command(
                 typer.secho("  Rejected!", fg=typer.colors.RED)
                 rejected_count += 1
             elif choice == "m":
+                require_finished_gather(program_id, programs_root, since=mark)
                 modified = typer.prompt("  Enter modified sentence", default=hint.suggested_sentence).strip()
                 proposal = HintProposal(
                     hint_id=hint.hint_id,

@@ -31,6 +31,8 @@ from src.core.program_fact_store import load_current_workstreams
 from src.core.snapshot_store import ARCHIVE_ROOT, get_archive_root
 from src.core.workspace_lease import ACTUATION_DISPATCH_DOMAIN, LeaseHeldByAnotherOwner, acquire_lease, release_lease
 from src.m365.agency_bridge import AgencyBridge
+from src.m365.workiq_direct import WorkIQDirectSession
+from src.core.gather_run_manifest import WorkIQPlanReceipt
 
 _DEFAULT_TTL_SECONDS = 3600  # 1 hour -- an operator-tuned cadence overrides via --ttl-seconds
 
@@ -81,6 +83,8 @@ def prefetch_command(
         started_at = perf_counter()
         error: Exception | None = None
         signals: tuple = ()
+        receipts: list[WorkIQPlanReceipt] = []
+        direct_session = WorkIQDirectSession()
         try:
             from src.commands.gather import _build_workiq_signals
 
@@ -92,9 +96,14 @@ def prefetch_command(
                 workstreams=workstreams,
                 bridge=AgencyBridge,
                 programs_root=PROGRAMS_ROOT,
+                direct_session=direct_session,
+                plan_receipt_sink=receipts,
             )
         except Exception as exc:  # noqa: BLE001 -- any live-bridge failure degrades, never crashes the writer
             error = exc
+        finally:
+            if direct_session is not None:
+                direct_session.close()
         latency_ms = (perf_counter() - started_at) * 1000
 
         from src.commands.gather_pipeline.workiq_prefetch_stage import workiq_signals_to_payload
@@ -110,11 +119,22 @@ def prefetch_command(
             )
             for signal in signals
         )
-        completeness = "degraded" if error is not None or has_workiq_diagnostic else ("complete" if signals else "partial")
+        from src.commands.gather_workiq_helpers import direct_workiq_lane
+
+        direct = [receipt for receipt in receipts if receipt.status != "started" and (
+            receipt.route == "direct_fetch" or direct_workiq_lane(receipt.query_name)
+            or (direct_session is not None and receipt.query_name in {"discovery:calendar", "discovery:email"})
+        )]
+        failed_direct = any(receipt.status != "finished" for receipt in direct)
+        direct_route = error is None and not failed_direct and any(
+            receipt.route == "direct_fetch" and (receipt.pages or 0) > 0 for receipt in direct
+        )
+        partial = not signals or any(receipt.coverage == "candidate_only" for receipt in direct)
+        completeness = "degraded" if error is not None or has_workiq_diagnostic or failed_direct else ("partial" if partial else "complete")
         manifest = write_prefetch_snapshot(
             program_id=program,
             channel=channel,
-            payload=workiq_signals_to_payload(signals),
+            payload=workiq_signals_to_payload(signals, direct_route=direct_route),
             watermark=None,
             completeness=completeness,
             latency_ms=latency_ms,

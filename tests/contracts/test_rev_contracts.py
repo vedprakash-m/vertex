@@ -1218,7 +1218,7 @@ class TestLedgerProjectionCompleteness:
                 self.evidence_spans: list[object] = []
                 self.payload: dict[str, object] = {
                     "blocker_description": "partner dependency",
-                    "new_owner": "Priya",
+                    "new_owner": "Rowan",
                     "severity": "high",
                 }
 
@@ -1254,13 +1254,13 @@ class TestLedgerProjectionCompleteness:
     def test_workstream_owner_changed_payload_has_required_fields(self) -> None:
         from src.core.rev.pipeline import _shape_ledger_event
 
-        hydrated = _hydrated("Priya will own Gen9 bringup going forward.")
+        hydrated = _hydrated("Rowan will own Gen9 bringup going forward.")
 
         class _Claim:
             event_type = "ownership.changed"
             extraction_confidence = 0.9
             evidence_spans: list[object] = []
-            payload: dict[str, object] = {"new_owner": "Priya"}
+            payload: dict[str, object] = {"new_owner": "Rowan"}
 
         _, payload = _shape_ledger_event(_Claim(), hydrated, NOW)
         assert "workstream_id" in payload
@@ -1362,7 +1362,7 @@ class TestMultiClaimStaging:
             container="inbox",
             resource_id="msg-multi-001",
         )
-        text = "Deployment completed. Priya is now the owner."
+        text = "Deployment completed. Rowan is now the owner."
         hydrated = HydratedContent(
             identity=identity,
             canonical_text=text,

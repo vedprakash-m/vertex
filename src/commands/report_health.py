@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import dataclass, replace
 from datetime import date, datetime
-from typing import Literal, TypedDict
+from typing import Any, Literal, Mapping, TypedDict
 from pathlib import Path
 
 from src.commands.report_detail import _owner_display_name
@@ -12,7 +13,7 @@ from src.core.milestone_engine import describe_milestone_schedule_variance, load
 from src.core.models import Confidence, DimensionRisk, EditionType, RiskLevel, Snapshot, WorkItem
 from src.core.models_v2 import Milestone, MilestoneAssessment, MilestoneStatus, PersonDirectory, RiskEntry, RiskStatus
 from src.core.overrides_store import OverridesDocument
-from src.core.program_reality import FactAssessment, ProgramReality
+from src.core.program_reality import FactAssessment, ProgramReality, TruthLevel
 from src.core.program_verdict import resolve_authoritative_program_risk
 from src.core.risk_dedupe import active_risk_entries
 from src.core.risk_register_engine import assess_risk_staleness, compute_risk_score, risk_summary_sort_key
@@ -513,3 +514,52 @@ def _build_risk_register_summary(
         f"(owner {_owner_display_name(highest_risk.owner_alias, people)}, score {compute_risk_score(highest_risk)})."
     )
     return summary
+
+
+@dataclass(frozen=True, slots=True)
+class DraftRiskPresentation:
+    risk_register_summary: str | None
+    risk_register_truth_level: str | None
+    risk_register_disputed: bool
+    risk_register_stale_evidence: bool
+    risk_register_includes_unconfirmed_sources: bool
+    risk_render_warning: str | None
+
+
+def _draft_risk_presentation(health: HealthSummary) -> DraftRiskPresentation:
+    return DraftRiskPresentation(
+        health.risk_register_summary, health.risk_register_truth_level, health.risk_register_disputed,
+        health.risk_register_stale_evidence, health.risk_register_includes_unconfirmed_sources,
+        health.risk_render_warning,
+    )
+
+
+def _draft_risk_presentation_warning(draft_state: Mapping[str, Any]) -> str | None:
+    if "risk_register_summary" not in draft_state:
+        return None
+    nullable_strings = ("risk_register_summary", "risk_register_truth_level", "risk_render_warning")
+    booleans = ("risk_register_disputed", "risk_register_stale_evidence", "risk_register_includes_unconfirmed_sources")
+    if any(field in draft_state and draft_state[field] is not None and not isinstance(draft_state[field], str) for field in nullable_strings):
+        return "Risk register presentation in draft state is malformed; using the previous page behavior."
+    if any(field in draft_state and type(draft_state[field]) is not bool for field in booleans):
+        return "Risk register presentation in draft state is malformed; using the previous page behavior."
+    return None
+
+
+def _overlay_draft_risk_presentation(health: HealthSummary, draft_state: Mapping[str, Any]) -> HealthSummary:
+    if "risk_register_summary" not in draft_state or _draft_risk_presentation_warning(draft_state) is not None:
+        return health
+    truth_level = draft_state.get("risk_register_truth_level")
+    if truth_level is not None:
+        try:
+            truth_level = TruthLevel(truth_level).value
+        except ValueError:
+            truth_level = None
+    return replace(
+        health, risk_register_summary=draft_state["risk_register_summary"],
+        risk_register_truth_level=truth_level,
+        risk_register_disputed=draft_state.get("risk_register_disputed", False),
+        risk_register_stale_evidence=draft_state.get("risk_register_stale_evidence", False),
+        risk_register_includes_unconfirmed_sources=draft_state.get("risk_register_includes_unconfirmed_sources", False),
+        risk_render_warning=draft_state.get("risk_render_warning"),
+    )

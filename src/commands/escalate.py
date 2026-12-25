@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import guarded_gather_entry, check_gather_before_write
 
 from collections.abc import Callable
 import csv
@@ -141,6 +142,12 @@ def escalate_command(
     rules: Path | None = typer.Option(None, "--rules", help="Optional path to escalation_rules.yaml."),
     format: str = typer.Option("human", "--format", help="Output format: human, json, or csv."),
 ) -> None:
+    from src.core.gather_unfinished import guard_edition
+    try:
+        guard_edition(edition, REPORTS_ROOT.parent / "programs" if REPORTS_ROOT != REPO_ROOT / "reports" else PROGRAMS_ROOT)
+    except ConfigError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=2) from error
     if channel not in {"eml", "email"}:
         raise typer.BadParameter("Only '--channel eml' and '--channel email' are currently supported.")
     if format != "human" and not dry_run:
@@ -243,6 +250,7 @@ def escalate_command(
     raise typer.Exit(code=0)
 
 
+@guarded_gather_entry(edition="edition_name", root=lambda: PROGRAMS_ROOT)
 def generate_escalations(
     *,
     edition_name: str,
@@ -697,6 +705,7 @@ def generate_escalations(
         bundle,
     )
     for index, preview in enumerate(previews, start=1):
+        check_gather_before_write()
         signal_ref: str
         if channel == "email":
             message_ref = email_sender(preview)
@@ -801,6 +810,8 @@ def apply_decision_ask_escalation(
     generated_at: datetime | None = None,
 ) -> EscalationArtifacts:
     resolved_reports_root = reports_root or REPORTS_ROOT
+    from src.core.gather_unfinished import guard_edition
+    guard_edition(plan.edition_name, resolved_reports_root.parent / "programs")
     artifacts = generate_escalations(
         edition_name=plan.edition_name,
         decision_ask_id=plan.decision_ask_id,

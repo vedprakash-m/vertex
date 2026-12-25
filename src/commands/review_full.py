@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import guard_edition, require_finished_gather
 
 import csv
 import json
@@ -307,6 +308,7 @@ def generate_review_full(
         selected_reports_root,
         selected_archive_root,
     )
+    mark = guard_edition(edition_name, resolved_programs_root)
     legacy_roots = (
         programs_root is None
         and reports_root is None
@@ -336,6 +338,8 @@ def generate_review_full(
                 "m365.teams_incoming_webhook_url must be configured in program.yaml before --post-adaptive-cards can be used."
             )
         card_sender = _build_section_review_teams_sender(teams_webhook_url)
+    if mark is not None:
+        require_finished_gather(mark.program_id, resolved_programs_root, since=mark)
     adaptive_card_paths = _write_section_review_adaptive_cards(
         bundle=review_data.bundle,
         edition_name=edition_name,
@@ -382,6 +386,7 @@ def prepare_review_full_context(
         selected_reports_root,
         selected_archive_root,
     )
+    guard_edition(edition_name, programs_root)
 
     bundle = load_bundle(
         edition_name,
@@ -389,6 +394,8 @@ def prepare_review_full_context(
         programs_root=programs_root,
     )
     resolved_v2 = resolve_edition(edition_name, programs_root=programs_root)
+    if resolved_v2 is not None:
+        require_finished_gather(resolved_v2.program.id, programs_root)
     resolved_issue_number, review_status = _load_review_full_context(
         edition_name=edition_name,
         issue_number=issue_number,

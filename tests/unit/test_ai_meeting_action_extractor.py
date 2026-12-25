@@ -46,8 +46,8 @@ class _FakeClient:
 
 def _work_item(item_id: int) -> WorkItem:
     return WorkItem(
-        id=item_id, type="Task", title=f"Item {item_id}", state="Active", assigned_to="Priya",
-        assigned_to_email="priya@example.com", area_path="One\\Demo", iteration_path="Sprint 1",
+        id=item_id, type="Task", title=f"Item {item_id}", state="Active", assigned_to="Rowan",
+        assigned_to_email="rowan@example.com", area_path="One\\Demo", iteration_path="Sprint 1",
         target_date=None, risk_level=RiskLevel.LOW, tags=[], custom_fields={},
     )
 
@@ -63,8 +63,8 @@ def test_empty_residual_text_short_circuits_without_calling_the_provider(tmp_pat
 
 def test_residual_preserves_malformed_markers_and_removes_only_exact_valid_markers() -> None:
     valid = "  Action: Ship the doc | owner=alex  "
-    malformed = "Action: Follow up | owner=alex | owner=priya"
-    transcript = f"{valid}\n{malformed}\nPriya will follow up with legal."
+    malformed = "Action: Follow up | owner=alex | owner=rowan"
+    transcript = f"{valid}\n{malformed}\nRowan will follow up with legal."
     deterministic = extract_deterministic_meeting_actions(
         program_id="samplealpha",
         meeting_ref="m1",
@@ -75,21 +75,21 @@ def test_residual_preserves_malformed_markers_and_removes_only_exact_valid_marke
 
     assert valid not in residual
     assert malformed in residual
-    assert "Priya will follow up with legal." in residual
+    assert "Rowan will follow up with legal." in residual
 
 
 def test_valid_response_with_verbatim_source_span_is_released(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
-    residual_text = "We agreed that Priya will follow up with legal by end of week."
+    residual_text = "We agreed that Rowan will follow up with legal by end of week."
     response = {
         "actions": [
             {
                 "commitment": "Follow up with legal",
-                "owner": "priya",
+                "owner": "rowan",
                 "due": None,
                 "linked_work_item": 1001,
                 "blocks": [],
-                "source_span": "Priya will follow up with legal by end of week.",
+                "source_span": "Rowan will follow up with legal by end of week.",
             }
         ]
     }
@@ -100,7 +100,7 @@ def test_valid_response_with_verbatim_source_span_is_released(tmp_path: Path) ->
     )
     assert len(actions) == 1
     assert actions[0].commitment == "Follow up with legal"
-    assert actions[0].owner_alias == "priya"
+    assert actions[0].owner_alias == "rowan"
     assert actions[0].linked_work_item_id == 1001
     assert actions[0].extraction_method == "llm"
 
@@ -117,11 +117,11 @@ def test_fabricated_source_span_is_rejected(tmp_path: Path) -> None:
         "actions": [
             {
                 "commitment": "Follow up with legal",
-                "owner": "priya",
+                "owner": "rowan",
                 "due": None,
                 "linked_work_item": None,
                 "blocks": [],
-                "source_span": "Priya will follow up with legal by end of week.",
+                "source_span": "Rowan will follow up with legal by end of week.",
             }
         ]
     }
@@ -200,16 +200,16 @@ def test_repeat_identical_request_hits_the_cache_no_second_provider_call(tmp_pat
     # ADF-W5.1: meeting_action_extractor is the second live cache adopter
     # (after risk_proposal_generator).
     programs_root = tmp_path / "programs"
-    residual_text = "We agreed that Priya will follow up with legal by end of week."
+    residual_text = "We agreed that Rowan will follow up with legal by end of week."
     response = {
         "actions": [
             {
                 "commitment": "Follow up with legal",
-                "owner": "priya",
+                "owner": "rowan",
                 "due": None,
                 "linked_work_item": 1001,
                 "blocks": [],
-                "source_span": "Priya will follow up with legal by end of week.",
+                "source_span": "Rowan will follow up with legal by end of week.",
             }
         ]
     }
@@ -236,11 +236,11 @@ def test_different_residual_text_does_not_hit_the_cache(tmp_path: Path) -> None:
         "actions": [
             {
                 "commitment": "Follow up with legal",
-                "owner": "priya",
+                "owner": "rowan",
                 "due": None,
                 "linked_work_item": 1001,
                 "blocks": [],
-                "source_span": "Priya will follow up with legal by end of week.",
+                "source_span": "Rowan will follow up with legal by end of week.",
             }
         ]
     }
@@ -248,7 +248,7 @@ def test_different_residual_text_does_not_hit_the_cache(tmp_path: Path) -> None:
 
     extract_llm_meeting_actions(
         program_id="samplealpha", meeting_ref="m1",
-        residual_text="We agreed that Priya will follow up with legal by end of week.",
+        residual_text="We agreed that Rowan will follow up with legal by end of week.",
         items=(_work_item(1001),), client=client, programs_root=programs_root,
     )
     extract_llm_meeting_actions(
@@ -269,17 +269,17 @@ def test_pipeline_merges_deterministic_and_llm_actions(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     transcript = (
         "Action: Ship the deployment doc | owner=alex | wi=1001\n"
-        "Separately, Priya mentioned she will follow up with legal on the contract."
+        "Separately, Rowan mentioned she will follow up with legal on the contract."
     )
     response = {
         "actions": [
             {
                 "commitment": "Follow up with legal on the contract",
-                "owner": "priya",
+                "owner": "rowan",
                 "due": None,
                 "linked_work_item": None,
                 "blocks": [],
-                "source_span": "Priya mentioned she will follow up with legal on the contract.",
+                "source_span": "Rowan mentioned she will follow up with legal on the contract.",
             }
         ]
     }
@@ -340,7 +340,7 @@ def test_pipeline_preserves_deterministic_actions_when_runner_is_unavailable(
         meeting_ref="m1",
         transcript_text=(
             "Action: Ship the deployment doc | owner=alex | wi=1001\n"
-            "Priya will follow up with legal."
+            "Rowan will follow up with legal."
         ),
         items=(_work_item(1001),),
         client=_FakeClient(response={"actions": []}),

@@ -1750,6 +1750,151 @@ def test_draft_and_confirm_count_vitality_touches_at_data_as_of(
         assert "1 ADO touch in the last 7 days" in html
 
 
+def test_confirm_reuses_draft_risk_line_after_live_change_and_keeps_old_draft(
+    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.core.stages import risk_stage
+    from src.core.truth_levels import TruthLevel
+    from tests.unit.test_report_deck_reality_consolidation import _risk_assessment
+
+    selected = replace(_risk_assessment(), truth_level=TruthLevel.GOVERNANCE_LOCKED)
+    monkeypatch.setattr(risk_stage, "sor_gated_family_load", lambda **_kwargs: ((selected.record,), (selected,), (), None))
+    reports, archive, output = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
+    programs = reports.parent / "programs"
+    draft_path = output / EDITION_NAME / "issue_001" / "issue_001.draft.json"
+    draft = json.loads(draft_path.read_text(encoding="utf-8"))
+    assert draft["risk_register_summary"]
+    assert draft["risk_register_summary"] in (draft_path.parent / "issue_001.html").read_text(encoding="utf-8")
+    selected = replace(selected, record=replace(selected.record, title="A later live risk"))
+    preflight = confirm_module._load_confirm_preflight(
+        EDITION_NAME, 1, reports_root=reports, archive_root=archive, programs_root=programs,
+        post_weekly_summary_card=False, dry_run=True,
+    )
+    _, _, _, bundle, state, manifest, overrides = preflight
+    original = confirm_module._build_health_summary
+    calls = []
+
+    def capture(*args, **kwargs):
+        calls.append(kwargs)
+        assert kwargs["use_selected_empty_risks"] is True
+        assert "risks" not in kwargs
+        health = original(*args, **kwargs)
+        calls.append(health)
+        return health
+
+    monkeypatch.setattr(confirm_module, "_build_health_summary", capture)
+    artifacts = confirm_module._build_confirm_artifacts(
+        EDITION_NAME, 1, bundle, overrides, state, reports, archive, programs,
+        draft_manifest=manifest, materialize_missing=False,
+    )
+    assert draft["risk_register_summary"] in artifacts[4]
+    assert "A later live risk" not in artifacts[4]
+    assert calls[1].verdict_risk is not None
+    old = {key: value for key, value in state.items() if not key.startswith("risk_register_") and key != "risk_render_warning"}
+    legacy = confirm_module._build_confirm_artifacts(
+        EDITION_NAME, 1, bundle, overrides, old, reports, archive, programs,
+        draft_manifest=manifest, materialize_missing=False,
+    )
+    assert draft["risk_register_summary"] not in legacy[4]
+    assert artifacts[0].qg_results == legacy[0].qg_results
+    assert artifacts[2].scorecards == legacy[2].scorecards
+    assert calls[1] == calls[3]
+
+
+def test_risk_presentation_real_draft_ready_preview_confirm_and_email(
+    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from email import message_from_bytes, policy
+    from html import escape
+    from src.core.stages import risk_stage
+    from src.core.truth_levels import TruthLevel
+    from tests.unit.test_report_deck_reality_consolidation import _risk_assessment
+
+    title = "A & B < C\n[click](https://example.com)"
+    warning = "Warning A & B < C\n[click](https://example.com)"
+    flat_title = title.replace("\n", " ")
+    flat_warning = warning.replace("\n", " ")
+    selected = replace(_risk_assessment(), record=replace(_risk_assessment().record, title=title), truth_level=TruthLevel.GOVERNANCE_LOCKED)
+    monkeypatch.setattr(risk_stage, "sor_gated_family_load", lambda **_kwargs: ((selected.record,), (selected,), (), None))
+    build_health = report_module._build_health_summary
+    monkeypatch.setattr(report_module, "_build_health_summary", lambda *args, **kwargs: replace(build_health(*args, **kwargs), risk_render_warning=warning))
+    reports, archive, output = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
+    programs = reports.parent / "programs"
+    issue_dir = output / EDITION_NAME / "issue_001"
+    draft = json.loads((issue_dir / "issue_001.draft.json").read_text(encoding="utf-8"))
+    assert title in draft["risk_register_summary"] and draft["risk_render_warning"] == warning
+    html = (issue_dir / "issue_001.html").read_text(encoding="utf-8")
+    markdown = (issue_dir / "issue_001.md").read_text(encoding="utf-8")
+    draft_email = message_from_bytes((issue_dir / "issue_001.eml").read_bytes(), policy=policy.default)
+    assert escape(title) in html and escape(warning) in html
+    assert flat_title in markdown and flat_warning in markdown
+    assert escape(title) in draft_email.get_body(preferencelist=("html",)).get_content().replace("\r\n", "\n")
+    assert flat_title in draft_email.get_body(preferencelist=("plain",)).get_content()
+    assert flat_warning in draft_email.get_body(preferencelist=("plain",)).get_content()
+    assert r"\[click\]" not in markdown
+    assert json.loads((issue_dir / "issue_001.manifest.json").read_text(encoding="utf-8"))["qg_results"]["QG-4"] is True
+
+    wording_inputs = []
+    find_wording = confirm_module.find_ban_list_violations
+
+    def capture_wording(strings, *args, **kwargs):
+        wording_inputs.append(strings)
+        return find_wording(strings, *args, **kwargs)
+
+    monkeypatch.setattr(confirm_module, "find_ban_list_violations", capture_wording)
+    ready = _confirm_issue(EDITION_NAME, 1, dry_run=True, readiness=True, reports_root=reports, archive_root=archive, programs_root=programs)
+    assert ready.candidate is not None and ready.candidate["passed"] is not None
+    assert wording_inputs and escape(title) in wording_inputs[-1]["html"]
+    assert flat_title in wording_inputs[-1]["markdown"]
+    preview = _confirm_issue(EDITION_NAME, 1, dry_run=True, candidate=True, reports_root=reports, archive_root=archive, programs_root=programs)
+    assert preview.candidate is not None
+    preview_html = Path(preview.candidate["html_path"]).read_text(encoding="utf-8")
+    preview_md = Path(preview.candidate["md_path"]).read_text(encoding="utf-8")
+    assert escape(title) in preview_html and escape(warning) in preview_html
+    assert flat_title in preview_md and flat_warning in preview_md
+    assert "QG-4" not in {row["gate"] for row in preview.candidate["blockers"]}
+    version = preview.candidate["version"]
+    choice = {"who": "Ved", "when": datetime.now(timezone.utc).isoformat(), "question": "Confirm issue 1?", "option": "Confirm issue", "edition": EDITION_NAME, "issue": 1, "version": version}
+    confirmed = _confirm_issue(EDITION_NAME, 1, reports_root=reports, archive_root=archive, programs_root=programs, version=version, choice=choice)
+    assert confirmed.exit_code == 0, confirmed.failures
+    assert confirmed.archive_paths is not None
+    assert escape(title) in confirmed.archive_paths.html_path.read_text(encoding="utf-8")
+    assert flat_title in confirmed.archive_paths.md_path.read_text(encoding="utf-8")
+    confirmed_email = message_from_bytes(confirmed.archive_paths.eml_path.read_bytes(), policy=policy.default)
+    assert escape(title) in confirmed_email.get_body(preferencelist=("html",)).get_content().replace("\r\n", "\n")
+    assert flat_title in confirmed_email.get_body(preferencelist=("plain",)).get_content()
+    assert flat_warning in confirmed_email.get_body(preferencelist=("plain",)).get_content()
+
+
+def test_malformed_pinned_risk_warns_in_ready_and_preview(
+    repo_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    reports, archive, output = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
+    programs = reports.parent / "programs"
+    path = output / EDITION_NAME / "issue_001" / "issue_001.draft.json"
+    draft = json.loads(path.read_text(encoding="utf-8"))
+    draft["risk_register_summary"] = []
+    path.write_text(json.dumps(draft), encoding="utf-8")
+    for mode in ({"readiness": True}, {"candidate": True}):
+        result = _confirm_issue(EDITION_NAME, 1, dry_run=True, reports_root=reports, archive_root=archive, programs_root=programs, **mode)
+        assert result.candidate is not None
+        assert any("malformed" in warning for warning in result.warnings)
+        assert "malformed" in result.candidate["warnings"][0]
+        confirm_module.render_ready_result(result, edition=EDITION_NAME)
+        assert "malformed" in capsys.readouterr().out
+        if mode.get("candidate"):
+            assert "Risk register:" not in Path(result.candidate["html_path"]).read_text(encoding="utf-8")
+    candidate = result.candidate
+    version = candidate["version"]
+    choice = {"who": "Ved", "when": datetime.now(timezone.utc).isoformat(), "question": "Confirm issue 1?", "option": "Confirm issue", "edition": EDITION_NAME, "issue": 1, "version": version}
+    confirmed = _confirm_issue(EDITION_NAME, 1, reports_root=reports, archive_root=archive, programs_root=programs, version=version, choice=choice)
+    assert confirmed.exit_code == 0, confirmed.failures
+    with pytest.raises(typer.Exit) as exit_info:
+        confirm_module.render_confirm_result(confirmed, edition=EDITION_NAME, dry_run=False)
+    assert exit_info.value.exit_code == 0
+    assert "malformed" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("hide_exec_summary", [False, True])
 def test_confirm_issue_v2_records_claims_and_decision_asks(
     repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hide_exec_summary: bool,

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import guarded_gather_entry, check_gather_before_write
 
 import csv
 from datetime import datetime, timezone
@@ -71,6 +72,7 @@ def _load_persona_signal_failures(
     return tuple(failures), tuple(warnings)
 
 
+@guarded_gather_entry(edition="edition", root=lambda: PROGRAMS_ROOT, cli=True)
 def publish_gate_command(
     edition: str = typer.Option(..., "--edition", help="Edition name, e.g. myprogram_weekly."),
     issue: int | None = typer.Option(None, "--issue", help="Issue number to validate. Defaults to the active issue."),

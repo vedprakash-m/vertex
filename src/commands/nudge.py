@@ -4,6 +4,7 @@ This module owns: CLI interface, locking, orchestration, rendering, EML writing,
 Config, query, state, registry, and model logic live in src/core/.
 """
 from __future__ import annotations
+from src.core.gather_unfinished import require_finished_gather
 
 import json
 import os
@@ -297,6 +298,7 @@ def generate_full_hygiene_nudges(
     run_id = make_run_id(now_utc)
 
     _np = get_nudge_paths(program_id, programs_root=programs_root)
+    mark = require_finished_gather(program_id, programs_root)
     program, workstreams = gather_helpers._load_program_context(program_id, programs_root)
     if program.ado is None and _program_needs_ado(program_id, programs_root):
         raise ConfigError(f"Program '{program_id}' is missing ado configuration.")
@@ -389,7 +391,7 @@ def generate_full_hygiene_nudges(
             tpl_root=tpl_root,
             client_factory=client_factory,
             candidate_workers=candidate_workers,
-            programs_root=programs_root,
+            programs_root=programs_root, gather_mark=mark,
         )
     finally:
         if run_lock is not None:
@@ -421,7 +423,7 @@ def _orchestrate(
     tpl_root: Path,
     client_factory: Callable[[Any], NudgeADOClient] | None,
     candidate_workers: int,
-    programs_root: Path,
+    programs_root: Path, gather_mark: Any = None,
 ) -> FullHygieneArtifacts:
     warnings_list: list[str] = []
     optional_failures: list[str] = []
@@ -935,7 +937,7 @@ def _orchestrate(
         eml_path = eml_dir / eml_filename
         _prune_drafts(eml_dir)
 
-        write_eml_atomic(eml_path, eml_bytes=eml_bytes)
+        require_finished_gather(program_id, programs_root, since=gather_mark); write_eml_atomic(eml_path, eml_bytes=eml_bytes)
         eml_paths = (eml_path,)
 
         if degraded_ids:
@@ -1275,7 +1277,7 @@ def _cmd_approve_draft(
 ) -> None:
     from src.core.context_gap_solicitation import ContextGapSolicitationError, validate_solicitation_draft
 
-    draft_path = _resolve_draft_path(draft_ref, nudge_paths=nudge_paths)
+    mark = require_finished_gather(program_id, programs_root); draft_path = _resolve_draft_path(draft_ref, nudge_paths=nudge_paths)
     try:
         validate_solicitation_draft(program_id, draft_path, programs_root=programs_root)
     except ContextGapSolicitationError as error:
@@ -1289,7 +1291,7 @@ def _cmd_approve_draft(
         prior_index=prior_index,
     )
     approval_index_path = _approval_index_path(nudge_paths)
-    approved_at = datetime.now(timezone.utc)
+    require_finished_gather(program_id, programs_root, since=mark); approved_at = datetime.now(timezone.utc)
     _update_draft_approval_index(
         approval_index_path,
         {

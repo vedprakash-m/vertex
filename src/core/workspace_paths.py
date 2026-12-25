@@ -71,6 +71,23 @@ def resolve_report_workspace_roots(
     return selected_programs_root, reports_root, archive_root
 
 
+def resolve_command_report_workspace_roots(
+    reports_root: Path | None = None,
+    archive_root: Path | None = None,
+) -> tuple[Path, Path, Path]:
+    if reports_root is None and archive_root is None:
+        return resolve_report_workspace_roots()
+    selected = reports_root if reports_root is not None else archive_root
+    assert selected is not None
+    programs_root = selected.parent / "programs"
+    if programs_root == REPO_ROOT / "programs" and _PROGRAMS_ROOT_CONFIGURED:
+        reports_root = reports_root if reports_root is not None else REPO_ROOT / "reports"
+        archive_root = archive_root if archive_root is not None else REPO_ROOT / "archive"
+        validate_report_workspace(programs_root=programs_root, reports_root=reports_root, archive_root=archive_root)
+        return programs_root, reports_root, archive_root
+    return resolve_report_workspace_roots(programs_root, reports_root, archive_root)
+
+
 def is_bare_identifier(identifier: str) -> bool:
     return (
         bool(identifier.strip()) and identifier.isprintable() and identifier not in {".", ".."}

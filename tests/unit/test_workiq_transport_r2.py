@@ -512,6 +512,15 @@ if sys.platform == "win32":
             shutil.copy2(dll, tmp_path / dll.name)
         monkeypatch.setenv("PYTHONHOME", sys.base_prefix)
         monkeypatch.setattr("src.m365.agency_bridge.shutil.which", lambda name: str(node) if name in {"node", "node.exe"} else None)
+        capture_script = tmp_path / "capture.py"
+        shutil.copy2(entrypoint, capture_script)
+        real_popen = subprocess.Popen
+
+        def spawn_synthetic(command, **kwargs):
+            assert command[:2] == [str(node), str(entrypoint)]
+            return real_popen([str(node), str(capture_script), *command[2:]], **kwargs)
+
+        monkeypatch.setattr("src.m365.agency_bridge.subprocess.Popen", spawn_synthetic)
         bridge = AgencyBridge()
         bridge._resolve_workiq_executable = lambda: str(wrapper)  # type: ignore[method-assign]
         question = 'name & "quoted" %PATH% ^ caret and spaces\nnext line\r\ntrailing\\'

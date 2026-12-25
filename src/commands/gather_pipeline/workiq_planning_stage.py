@@ -38,6 +38,7 @@ from src.core.models_v2 import Milestone, Program, Workstream
 from src.core.program_fact_store import load_current_milestones
 from src.core.program_paths import resolve_channel_registry_path_for_read
 from src.core.workstream_path_resolver import resolve_workstream_id_loose_longest as _resolve_workstream_id
+from src.m365.workiq_direct import DirectFetchError, validate_identity
 
 
 _M365_DISCOVERY_RESULT_LIMIT = 50
@@ -152,9 +153,12 @@ def _build_workiq_query_plans(
         )
         meeting_series_entries = signal_sources.teams_meeting_series if signal_sources is not None else ()
         for meeting_series in meeting_series_entries:
-            normalized_series_id = normalize_thread_id(meeting_series.series_id)
-            if normalized_series_id is None:
+            if meeting_series.series_id is None:
                 continue
+            try:
+                normalized_series_id = validate_identity(meeting_series.series_id)
+            except DirectFetchError:
+                normalized_series_id = "invalid_identity"
             search_query = _build_m365_artifact_search_query(
                 display_name=meeting_series.display_name,
                 artifact_id=normalized_series_id,
@@ -170,6 +174,7 @@ def _build_workiq_query_plans(
                     tool_args={"query": search_query, "limit": _M365_DISCOVERY_RESULT_LIMIT},
                     allowed_thread_ids=(normalized_series_id,),
                     include_transcripts=meeting_series.include_transcripts,
+                    native_id=meeting_series.series_id,
                 )
             )
         email_threads = signal_sources.email_threads if signal_sources is not None else ()
@@ -218,7 +223,14 @@ def _build_workiq_query_plans(
             feedback_events=feedback_events,
             as_of=as_of,
         ):
-            normalized_artifact_id = normalize_thread_id(artifact.series_id or artifact.thread_id)
+            normalized_artifact_id: str | None
+            if artifact.artifact_type == "meeting_series":
+                try:
+                    normalized_artifact_id = validate_identity(artifact.series_id or "")
+                except DirectFetchError:
+                    normalized_artifact_id = "invalid_identity"
+            else:
+                normalized_artifact_id = normalize_thread_id(artifact.series_id or artifact.thread_id)
             if normalized_artifact_id is None:
                 continue
             search_query = _build_m365_artifact_search_query(
@@ -227,9 +239,14 @@ def _build_workiq_query_plans(
                 keywords=keywords,
             )
             if artifact.artifact_type == "meeting_series":
+                native_series_id: str | None
+                try:
+                    native_series_id = validate_identity(artifact.series_id or "")
+                except DirectFetchError:
+                    native_series_id = None
                 plans.append(
                     _WorkIQQueryPlan(
-                        query_name=f"meeting_series:{workstream.id}:{normalized_artifact_id}",
+                        query_name=f"meeting_series:{workstream.id}:{native_series_id or 'invalid_identity'}",
                         question=search_query,
                         workstream_id=workstream.id,
                         exclude_keywords=exclude_keywords,
@@ -237,6 +254,7 @@ def _build_workiq_query_plans(
                         tool_args={"query": search_query, "limit": _M365_DISCOVERY_RESULT_LIMIT},
                         allowed_thread_ids=(normalized_artifact_id,),
                         include_transcripts=True,
+                        native_id=native_series_id,
                     )
                 )
             elif artifact.artifact_type == "email_thread":
@@ -272,8 +290,9 @@ def _build_workiq_query_plans(
         # suppress it, so a workstream can carry both feedback-search and email coverage.
         email_subject_filters = signal_sources.email_subject_filters if signal_sources else ()
         if not email_threads and email_subject_filters:
-            or_joined_filters = " OR ".join(f'"{kw.strip()}"' for kw in email_subject_filters if kw.strip())
-            if or_joined_filters:
+            terms = tuple(kw for kw in email_subject_filters if kw.strip())
+            if terms:
+                or_joined_filters = " OR ".join(f'"{term}"' for term in terms)
                 plans.append(
                     _WorkIQQueryPlan(
                         query_name=f"subject_filter:{workstream.id}",
@@ -282,6 +301,7 @@ def _build_workiq_query_plans(
                         exclude_keywords=exclude_keywords,
                         mcp_tool="search_emails",
                         tool_args={"query": or_joined_filters, "limit": _M365_DISCOVERY_RESULT_LIMIT},
+                        direct_terms=terms,
                     )
                 )
         if keywords:

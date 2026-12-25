@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import guarded_gather_entry, check_gather_before_write
 
 from collections.abc import Callable
 import csv
@@ -86,8 +87,8 @@ def owner_pack_command(
 ) -> None:
     try:
         artifacts = generate_owner_pack(program, owner, output_format=format)
-    except ConfigError:
-        typer.echo("Owner pack blocked by configuration or editorial rules.")
+    except ConfigError as error:
+        typer.echo(str(error) if "gather" in str(error).lower() else "Owner pack blocked by configuration or editorial rules.")
         raise typer.Exit(code=2)
     if format == "human":
         typer.echo(f"Owner pack written: {artifacts.output_path}")
@@ -429,6 +430,7 @@ def render_owner_pack_output(payload: dict[str, object], *, format: str) -> str:
     raise typer.BadParameter("Human owner-pack output is rendered directly by the command.")
 
 
+@guarded_gather_entry(program="program_id", root=lambda: PROGRAMS_ROOT)
 def generate_owner_pack(
     program_id: str,
     owner_alias: str,
@@ -526,6 +528,7 @@ def generate_owner_pack(
     if output_format in {"json", "csv"}:
         rendered_output = render_owner_pack_output(_build_owner_pack_payload(artifacts), format=output_format)
         validate_owner_pack_editorial(program_id, rendered_output, programs_root=resolved_programs_root)
+    check_gather_before_write()
     output_path = write_owner_pack(pack, programs_root=resolved_programs_root)
     return OwnerPackArtifacts(pack=pack, output_path=output_path, ado_calls=artifacts.ado_calls)
 

@@ -44,14 +44,17 @@ WORKIQ_DEGRADED_SNAPSHOT_OPERATOR_ACTION = (
 )
 
 
-def workiq_signals_to_payload(signals: tuple[Signal, ...]) -> dict[str, Any]:
+def workiq_signals_to_payload(signals: tuple[Signal, ...], *, direct_route: bool = False) -> dict[str, Any]:
     if any(
         signal.source.startswith("workiq/") and has_provisional_workiq_identity(signal.metadata)
         for signal in signals
     ):
         logger.warning("WorkIQ snapshot contains a provisional identity; refusing to persist it.")
         raise ValueError("WorkIQ snapshot contains a provisional identity.")
-    return {"signals": [signal_to_record(signal) for signal in signals]}
+    payload: dict[str, Any] = {"signals": [signal_to_record(signal) for signal in signals]}
+    if direct_route:
+        payload["direct_route"] = True
+    return payload
 
 
 def workiq_signals_from_payload(payload: dict[str, Any]) -> tuple[Signal, ...]:
@@ -104,6 +107,7 @@ def resolve_workiq_signals(
     live_fetch_fn: Callable[[], tuple[Signal, ...]],
     now: datetime | None = None,
     integration_error_sink: list[IntegrationError] | None = None,
+    require_direct_route: bool = False,
 ) -> tuple[Signal, ...]:
     """Section 10.6's ordering, exactly: prefer an unexpired committed
     prefetch snapshot; only call ``live_fetch_fn`` (the live WorkIQ path)
@@ -116,7 +120,8 @@ def resolve_workiq_signals(
             program_id, WORKIQ_PREFETCH_CHANNEL, programs_root=programs_root, now=now
         )
         if manifest is not None:
-            signals = _try_read_snapshot_signals(program_id, manifest, programs_root=programs_root)
+            signals = _try_read_snapshot_signals(program_id, manifest, programs_root=programs_root,
+                require_direct_route=require_direct_route)
             if signals is not None:
                 replayed_diagnostic = False
                 for signal in signals:
@@ -169,7 +174,7 @@ def resolve_workiq_signals(
 
 
 def _try_read_snapshot_signals(
-    program_id: str, manifest: PrefetchSnapshotManifest, *, programs_root: Path
+    program_id: str, manifest: PrefetchSnapshotManifest, *, programs_root: Path, require_direct_route: bool = False
 ) -> tuple[Signal, ...] | None:
     try:
         try:
@@ -183,6 +188,8 @@ def _try_read_snapshot_signals(
         records = payload.get("signals") if isinstance(payload, dict) else None
         if not isinstance(records, list) or any(not isinstance(record, dict) for record in records):
             logger.warning("WorkIQ cached snapshot has an invalid signals payload; falling back to live.")
+            return None
+        if require_direct_route and payload.get("direct_route") is not True:
             return None
         return workiq_signals_from_payload(payload)
     except (OSError, ValueError, KeyError, TypeError):

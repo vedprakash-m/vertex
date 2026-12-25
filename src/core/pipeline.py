@@ -173,6 +173,7 @@ class StageContext:
     risk_legacy_rollback_nonempty: bool = False
     risk_reality_empty_selected: bool = False
     risk_legacy_empty_selected: bool = False
+    gather_guard_mark: Any = None
 
 
 class PipelineStage(Protocol):

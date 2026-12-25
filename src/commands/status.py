@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import warn_edition
 
 import csv
 from dataclasses import asdict, dataclass
@@ -91,6 +92,8 @@ def status_command(
     edition: str = typer.Option(..., "--edition", help="Edition id, e.g. myprogram_weekly."),
     format: str = typer.Option("human", "--format", help="Output format: human, json, or csv."),
 ) -> None:
+    if warning := warn_edition(edition, PROGRAMS_ROOT):
+        typer.echo(warning, err=True)
     try:
         report = build_status_report(edition)
     except StateError as error:

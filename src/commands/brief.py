@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import require_finished_gather
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -69,6 +70,14 @@ def brief_command(
         raise typer.BadParameter("Use only one of --approve or --dismiss per invocation.")
 
     program_id = program.strip()
+    mark = None
+    try:
+        mark = require_finished_gather(program_id, PROGRAMS_ROOT)
+    except ConfigError as error:
+        typer.echo(str(error), err=True)
+        if approve is not None:
+            raise typer.Exit(code=2) from error
+
     report = build_brief(program_id, programs_root=PROGRAMS_ROOT)
     if approve is not None or dismiss is not None:
         requested_id = (approve or dismiss or "").strip()
@@ -79,6 +88,7 @@ def brief_command(
         applied_outputs: tuple[str, ...] = ()
         if approve is not None:
             try:
+                require_finished_gather(program_id, PROGRAMS_ROOT, since=mark)
                 applied_outputs = _apply_supported_intervention(
                     proposal,
                     programs_root=PROGRAMS_ROOT,
@@ -114,16 +124,22 @@ def brief_command(
         typer.echo(f"Apply command: {proposal.command}")
         report = build_brief(program_id, programs_root=PROGRAMS_ROOT)
 
+    artifact_path = None
     try:
         rendered = render_brief(report, programs_root=PROGRAMS_ROOT)
-        if not dry_run:
-            path = write_brief_artifact(report, rendered, programs_root=PROGRAMS_ROOT)
+        if not dry_run and mark is not None:
+            try:
+                require_finished_gather(program_id, PROGRAMS_ROOT, since=mark)
+            except ConfigError as error:
+                typer.echo(str(error), err=True)
+            else:
+                artifact_path = write_brief_artifact(report, rendered, programs_root=PROGRAMS_ROOT)
     except ConfigError as error:
         typer.echo(str(error))
         raise typer.Exit(code=2)
     typer.echo(rendered)
-    if not dry_run:
-        typer.echo(f"Saved brief: {path}")
+    if artifact_path is not None:
+        typer.echo(f"Saved brief: {artifact_path}")
     raise typer.Exit(code=0)
 
 
@@ -690,6 +706,7 @@ def _apply_supported_intervention(
 ) -> tuple[str, ...]:
     decision_ask_id = _decision_ask_nudge_id_from_command(proposal.command)
     if decision_ask_id is not None:
+        require_finished_gather(_program_id_from_decision_ask_nudge_command(proposal.command), programs_root)
         context_note = _decision_ask_context_note_from_proposal(proposal)
         plan = plan_decision_ask_nudge(
             program_id=_program_id_from_decision_ask_nudge_command(proposal.command),
@@ -713,6 +730,8 @@ def _apply_supported_intervention(
     escalation_target = _decision_ask_escalation_from_command(proposal.command)
     if escalation_target is not None:
         edition_name, escalation_decision_ask_id = escalation_target
+        from src.core.gather_unfinished import guard_edition
+        guard_edition(edition_name, programs_root)
         _, reports_root, _ = resolve_report_workspace_roots(
             None if programs_root == REPO_ROOT / "programs" else programs_root,
         )

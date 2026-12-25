@@ -41,7 +41,7 @@ def test_classify_catchup_signals_builds_typed_events() -> None:
             metadata={
                 "work_item_id": 1235,
                 "field": "AssignedTo",
-                "prior": "priya",
+                "prior": "rowan",
                 "current": "alex",
             },
         ),
@@ -56,7 +56,7 @@ def test_classify_catchup_signals_builds_typed_events() -> None:
     assert events[0].confidence is Confidence.HIGH
     assert events[1].kind == "silent_owner_change"
     assert events[1].severity == "warn"
-    assert events[1].summary == "Owner change: ADO#1235 moved from priya to alex."
+    assert events[1].summary == "Owner change: ADO#1235 moved from rowan to alex."
 
 
 def test_build_catchup_summaries_orders_by_severity_then_salience() -> None:

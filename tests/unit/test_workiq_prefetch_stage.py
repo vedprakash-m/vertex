@@ -544,9 +544,11 @@ def test_gather_uses_live_workiq_after_unreadable_snapshot(
 ) -> None:
     from src.commands import gather
     from src.core.models_v2 import ADOConfig, M365Config, Program
+    from tests.support.gather_config_fixture import seed_gather_program
 
     now = datetime.now(timezone.utc)
     programs_root = tmp_path / "programs"
+    seed_gather_program(programs_root, "samplealpha")
     monkeypatch.setenv("VERTEX_DB_PATH", str(tmp_path / "db"))
     program = Program(
         schema_version="2.0", id="samplealpha", name="Synthetic fixture",

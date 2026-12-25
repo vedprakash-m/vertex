@@ -305,10 +305,10 @@ def test_intent_router_maps_additional_prep_variants(user_request: str) -> None:
 @pytest.mark.parametrize(
     ("user_request", "expected_owner"),
     (
-        ("owner pack for priya", "priya"),
-        ("show owner pack for Priya", "priya"),
+        ("owner pack for rowan", "rowan"),
+        ("show owner pack for Rowan", "rowan"),
         ("give me owner pack for jordan", "jordan"),
-        ("show me Priya's owner pack", "priya"),
+        ("show me Rowan's owner pack", "rowan"),
         ("give me Jordan's owner pack", "jordan"),
     ),
 )
