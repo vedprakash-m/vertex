@@ -264,8 +264,11 @@ def apply_decision_ask_nudge(
     generated_at: datetime | None = None,
     updated_by: str | None = None,
 ) -> tuple[Path, ...]:
+    from src.core.gather_unfinished import require_finished_gather
+    mark = require_finished_gather(plan.ask.program_id, programs_root)
     current_time = generated_at or datetime.now(timezone.utc)
     author_alias = _default_actor(updated_by)
+    require_finished_gather(plan.ask.program_id, programs_root, since=mark)
     eml_paths = write_decision_ask_nudge_emls(
         ask=plan.ask,
         previews=(plan.preview,),

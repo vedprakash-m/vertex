@@ -96,21 +96,41 @@ def _incident_entry_from_record(record: dict[str, Any]) -> IncidentEntry:
 def _append_jsonl(path: Path, record: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(record, separators=(",", ":")) + os.linesep
-    with path.open("a", encoding="utf-8") as handle:
+    with path.open("a+", encoding="utf-8") as handle:
         portalocker.lock(handle, portalocker.LOCK_EX)
-        handle.write(payload)
-        handle.flush()
-        os.fsync(handle.fileno())
-        portalocker.unlock(handle)
+        try:
+            handle.seek(0)
+            lines = handle.readlines()
+            for line in lines:
+                if line.strip():
+                    try:
+                        row = parse_jsonl_line(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(row, dict) and row.get("program_id") == record["program_id"] and row.get("signal_id") == record["signal_id"]:
+                        return
+            handle.seek(0, os.SEEK_END)
+            if lines and not lines[-1].endswith(("\n", "\r")):
+                handle.write(os.linesep)
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        finally:
+            handle.seek(0)
+            portalocker.unlock(handle)
 
 
 def _read_jsonl(path: Path) -> tuple[dict[str, Any], ...]:
     entries: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for line in lines:
         stripped = line.strip()
         if not stripped:
             continue
-        parsed = parse_jsonl_line(stripped)
+        try:
+            parsed = parse_jsonl_line(stripped)
+        except json.JSONDecodeError:
+            continue
         if not isinstance(parsed, dict):
             raise TypeError("incident journal rows must be JSON objects")
         entries.append(parsed)

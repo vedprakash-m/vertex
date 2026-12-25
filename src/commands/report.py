@@ -281,6 +281,7 @@ from src.core.query_builder import build_odata_filter
 from src.core.remediation_engine import RemediationReport, build_remediation_report, render_remediation_markdown
 from src.core.store_factory import build_signal_store_for_program_id, build_trajectory_store_for_program_id
 from src.core.review_status_store import get_review_status_path, load_review_status, save_review_status
+from src.core.gather_unfinished import guard_edition, require_finished_gather
 from src.core.signal_review import signal_is_approved_for_evidence
 from src.core.risk_register_engine import assess_risk_staleness, compute_risk_score
 from src.core.scorecard_engine import assign_dimension_items, build_scorecard
@@ -501,6 +502,7 @@ def report_command(
         raise typer.BadParameter(str(error)) from error
     if projector_preview and (not dry_run or resolved_option_type in {EditionType.DECK, EditionType.LOOKBACK}): raise typer.BadParameter("--projector-preview requires a newsletter --dry-run.")
     programs_root, reports_root, archive_root = _preflight_report_workspace()
+    guard_edition(edition, programs_root)
     with database_read_snapshot() if dry_run else nullcontext():
         load_result = load_bundle_with_mode(
             edition, reports_root=reports_root, programs_root=programs_root
@@ -984,11 +986,13 @@ def _execute_report_pipeline(
     show_progress: bool = False,
     trace_logger: RunLoggerAdapter | None = None,
 ) -> StageContext:
+    mark = guard_edition(request_ctx.edition_name, request_ctx.programs_root or PROGRAMS_ROOT)
     progress_callback = _build_report_pipeline_progress_callback(show_progress=show_progress, trace_logger=trace_logger)
     resolution_stage = ResolutionStage(validate_report_fact_capture=True)
     resolution_started = perf_counter()
     resolved_ctx = resolution_stage.execute(request_ctx)
     resolved_ctx = _pin_gather_run_lineage(resolved_ctx)
+    resolved_ctx = replace(resolved_ctx, gather_guard_mark=mark)
     pipeline_stages = _report_pipeline_stages(resolved_ctx.resolved_edition_type)
     total_stages = 1 + len(pipeline_stages)
     if progress_callback is not None:
@@ -1186,6 +1190,7 @@ class _LookbackStage:
                 kusto_query_executor=ctx.kusto_query_executor,
                 risk_entries=tuple(ctx.risks) if ctx.risks is not None else None,
                 use_structured_runner=ctx.use_structured_runner,
+                gather_guard_mark=ctx.gather_guard_mark,
             ),
         )
 
@@ -1217,6 +1222,8 @@ class _OutputStage:
             raise RuntimeError("ValidationStage must execute before OutputStage.")
 
         draft_program_id = ctx.resolved_v2.program.id if ctx.resolved_v2 is not None else (ctx.signal_context.program_id if ctx.signal_context is not None else None)
+        if draft_program_id is not None:
+            require_finished_gather(draft_program_id, ctx.programs_root, since=ctx.gather_guard_mark)
         if ctx.resolved_v2 is not None and ctx.fact_snapshot_pin is None:
             raise ConfigError("Report fact snapshot baseline is missing. Re-run the report.")
         render_state = ctx.render_state
@@ -1283,6 +1290,8 @@ class _OutputStage:
         if ctx.dry_run and ctx.reseed:
             return reseed_preview_artifacts(ctx, diff_summary)
 
+        if not ctx.dry_run and ctx.render_state.review_status_path is not None:
+            save_review_status(ctx.edition_name, ctx.render_state.report.review_status, reports_root=ctx.reports_root, programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None)
         html_path: Path | None = None
         md_path: Path | None = None
         manifest_path: Path | None = None
@@ -1438,7 +1447,7 @@ class _OutputStage:
                 gather_run_id=ctx.gather_run_id,
                 gather_run_hash=ctx.gather_run_hash,
                 program_context_sha256=_program_context_sha256(ctx.bundle),
-            ),
+            ).with_risk_presentation(render_state.health),
         )
         adaptive_card_paths = _write_report_adaptive_cards(
             bundle=ctx.bundle,
@@ -1547,10 +1556,12 @@ def apply_overrides_command(
     edition: str = typer.Option(..., "--edition", help="Edition name, for example acme_weekly."),
 ) -> None:
     programs_root, reports_root, _ = _preflight_report_workspace()
+    mark = guard_edition(edition, programs_root)
     artifact_programs_root = programs_root if resolve_edition_paths(edition, programs_root=programs_root) is not None else None
     report_dir = get_program_output_dir(edition, programs_root=programs_root)
     overrides_path = apply_pending_overrides(
         edition, report_dir, reports_root=reports_root, programs_root=artifact_programs_root,
+        before_write=(lambda: require_finished_gather(mark.program_id, programs_root, since=mark)) if mark is not None else None,
     )
     if overrides_path is None:
         typer.echo("No pending overrides found. Run 'vertex report --dry-run --edition <name>' first.")

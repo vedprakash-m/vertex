@@ -31,7 +31,7 @@ def test_generate_reconcile_report_refreshes_and_persists_cache(tmp_path: Path) 
         item_loader=lambda program, workstreams, as_of: (_build_items(), 0),
         calibration_loader=lambda program_id, root: ForecastCalibrationModifier(
             workstream_modifiers={"deployment": 0.18},
-            dri_modifiers={"priya": 0.16},
+            dri_modifiers={"rowan": 0.16},
             confidence=Confidence.HIGH,
         ),
     )
@@ -96,7 +96,7 @@ def test_generate_reconcile_report_wires_dependency_loader_into_contradiction_pa
         item_loader=lambda program, workstreams, as_of: (_build_items(), 0),
         calibration_loader=lambda program_id, root: ForecastCalibrationModifier(
             workstream_modifiers={"deployment": 0.18},
-            dri_modifiers={"priya": 0.16},
+            dri_modifiers={"rowan": 0.16},
             confidence=Confidence.HIGH,
         ),
         dependency_loader=lambda program_id, root: (dependency,),
@@ -121,7 +121,7 @@ def test_reconcile_report_matches_golden_fixture(tmp_path: Path) -> None:
         item_loader=lambda program, workstreams, as_of: (_build_items(), 0),
         calibration_loader=lambda program_id, root: ForecastCalibrationModifier(
             workstream_modifiers={"deployment": 0.18},
-            dri_modifiers={"priya": 0.16},
+            dri_modifiers={"rowan": 0.16},
             confidence=Confidence.HIGH,
         ),
     )
@@ -141,7 +141,7 @@ def test_reconcile_command_dry_run_renders_without_cache_write(monkeypatch, tmp_
     monkeypatch.setattr("src.commands.reconcile._load_live_program_items", lambda program, workstreams, as_of: (_build_items(), 0))
     monkeypatch.setattr("src.commands.reconcile.load_forecast_calibration_modifier", lambda program_id, programs_root: ForecastCalibrationModifier(
         workstream_modifiers={"deployment": 0.18},
-        dri_modifiers={"priya": 0.16},
+        dri_modifiers={"rowan": 0.16},
         confidence=Confidence.HIGH,
     ))
     monkeypatch.setattr(cli, "_stdout_supports_interactive_catchup", lambda: False)
@@ -165,7 +165,7 @@ def _seed_reconcile_inputs(programs_root: Path) -> None:
             text="Expected by 2026-06-01",
             entity_refs=("WI:1001",),
             claim_date=date(2026, 5, 20),
-            owner_alias="priya",
+            owner_alias="rowan",
             due_date=date(2026, 6, 1),
         ),
         programs_root=programs_root,
@@ -228,8 +228,8 @@ def _build_items() -> tuple[WorkItem, ...]:
             type="Feature",
             title="Deployment chunking",
             state="Active",
-            assigned_to="Priya",
-            assigned_to_email="priya@example.com",
+            assigned_to="Rowan",
+            assigned_to_email="rowan@example.com",
             area_path="One\\Demo\\Deployment",
             iteration_path="Sprint 1",
             target_date=date(2026, 6, 10),

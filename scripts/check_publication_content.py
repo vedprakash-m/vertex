@@ -33,7 +33,7 @@ ALLOWED_VALUES = (
 )
 SYNTHETIC_TEST_PII_PATTERNS = (
     re.compile(r"^[^@]+@(?:synthetic-\d+\.(?:example|test|com)|revision\.example|domain\.(?:com|tld)|evil\.example)$", re.IGNORECASE),
-    re.compile(r"^(?:JDoe|Lead|PM|Priya)@(?:Example\.com|SYNTHETIC-03\.EXAMPLE)$", re.IGNORECASE),
+    re.compile(r"^(?:JDoe|Lead|PM|Rowan)@(?:Example\.com|SYNTHETIC-03\.EXAMPLE)$", re.IGNORECASE),
 )
 SECRET_PATTERNS = (
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),

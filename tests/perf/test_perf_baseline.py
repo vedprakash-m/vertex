@@ -136,12 +136,15 @@ def test_perf_baseline_50_item_fixture(monkeypatch: pytest.MonkeyPatch, tmp_path
     fetch_pct reflects processing cost only (no network latency).
     On a real program with live ADO, fetch_pct >= 0.30 justifies Stage 1B.
     """
+    from tests.support.gather_config_fixture import seed_gather_program
+
     as_of = datetime(2026, 5, 18, 18, 0, tzinfo=timezone.utc)
     program = _make_program()
     workstreams = _make_workstreams()
     items = _make_items(ITEM_COUNT, as_of)
 
     programs_root = tmp_path / "programs"
+    seed_gather_program(programs_root, program.id)
     monkeypatch.setattr(gather_module, "PROGRAMS_ROOT", programs_root)
     monkeypatch.setattr(
         gather_module,

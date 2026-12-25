@@ -37,6 +37,12 @@ from src.core.integration_types import DiscoveryQueryResult
 from src.commands.gather_pipeline.models import GatherArtifacts
 from src.commands.gather_pipeline.lifecycle_policy import GatherRuntimePolicy
 from src.core.workspace_lease import LeaseFencingTokenStale, acquire_lease
+from tests.support.gather_config_fixture import install_gather_config_fixture, seed_gather_program
+
+
+@pytest.fixture(autouse=True)
+def _synthetic_gather_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    install_gather_config_fixture(monkeypatch, tmp_path)
 
 
 def _fixture_program() -> tuple[Program, tuple[Workstream, ...]]:
@@ -105,8 +111,8 @@ def _fixture_item() -> WorkItem:
         type="Feature",
         title="Ramp checkpoint",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=None,
@@ -530,8 +536,8 @@ def _fixture_item_with_state_change() -> WorkItem:
         type="Feature",
         title="Ramp checkpoint",
         state="Active",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=None,
@@ -542,8 +548,8 @@ def _fixture_item_with_state_change() -> WorkItem:
             Revision(
                 work_item_id=1234,
                 rev_number=7,
-                changed_by="priya@example.com",
-                changed_by_email="priya@example.com",
+                changed_by="rowan@example.com",
+                changed_by_email="rowan@example.com",
                 changed_date=datetime(2026, 5, 8, 9, 0, tzinfo=timezone.utc),
                 fields_changed={"System.State": ("Proposed", "Active")},
             )
@@ -727,7 +733,7 @@ def test_real_uil_ado_verification_success_order_and_manifest_off(
         programs_root=programs_root, force_discovery=True,
     )
     assert observed_committed == [manifest_mode == "shadow"]
-    assert observed_lease == [manifest_mode == "shadow"]
+    assert observed_lease == [True]
 
 
 @pytest.mark.parametrize("gather_v2", [False, True])
@@ -769,28 +775,34 @@ def test_real_uil_ado_verification_refuses_lost_post_commit_lease(
 ) -> None:
     from src.core.channel_registry_store import ChannelRegistryStore
     from src.core.program_paths import get_channel_registry_path
-    from src.core.workspace_lease import LeaseRenewalHeartbeat, read_lease_state
+    from src.core import workspace_lease
+    from src.core.exceptions import ConfigError
+    from src.core.gather_unfinished import require_finished_gather
 
     programs_root, _client = _real_uil_fixture(monkeypatch, tmp_path, gather_v2)
     now = datetime(2026, 5, 10, 8, 0, tzinfo=timezone.utc)
-    original = LeaseRenewalHeartbeat.renew_now
-    renewal_calls = 0
+    original = gather.commit_staging_run
 
-    def renew(self):
-        nonlocal renewal_calls
-        renewal_calls += 1
-        if renewal_calls == 2:
-            raise RuntimeError("synthetic post-commit lease loss")
-        return original(self)
+    def commit_then_take_over(*args, **kwargs):
+        original(*args, **kwargs)
+        lease = workspace_lease.read_lease_state("acme", mutation_domain=GATHER_MUTATION_DOMAIN, programs_root=programs_root)
+        assert lease is not None
+        with monkeypatch.context() as clock:
+            clock.setattr(workspace_lease, "_now", lambda: lease.expires_at + timedelta(seconds=1))
+            takeover = acquire_lease("acme", "casey", mutation_domain=GATHER_MUTATION_DOMAIN, programs_root=programs_root)
+        assert takeover.fencing_token > lease.fencing_token
 
-    monkeypatch.setattr(LeaseRenewalHeartbeat, "renew_now", renew)
-    with pytest.raises(RuntimeError, match="synthetic post-commit lease loss"):
+    monkeypatch.setattr(gather, "commit_staging_run", commit_then_take_over)
+    with pytest.raises(LeaseFencingTokenStale):
         gather.gather_program("acme", as_of=now, programs_root=programs_root, force_discovery=True)
     assert resolve_latest_committed_manifest("acme", programs_root=programs_root) is not None
     store = ChannelRegistryStore(get_channel_registry_path("acme", programs_root=programs_root), "acme")
     registration, = store.all_registrations("ado", provider_instance_id="default")
     assert registration.last_verified_at is None
-    assert read_lease_state("acme", mutation_domain=GATHER_MUTATION_DOMAIN, programs_root=programs_root) is None
+    with pytest.raises(ConfigError, match="Unfinished gather"):
+        require_finished_gather("acme", programs_root)
+    live = workspace_lease.read_lease_state("acme", mutation_domain=GATHER_MUTATION_DOMAIN, programs_root=programs_root)
+    assert live is not None and live.owner == "casey"
 
 
 @pytest.mark.parametrize("gather_v2", [False, True])
@@ -1136,6 +1148,8 @@ def test_required_ado_degradation_commits_partial_without_advancing_full_pointer
     assert committed is not None
     assert committed.required_scope_status is RequiredScopeStatus.PARTIAL
     assert resolve_latest_full_committed_manifest("acme", programs_root=programs_root) is None
+    from src.core.gather_unfinished import require_finished_gather
+    assert require_finished_gather("acme", programs_root).state == "complete"
 
 
 def test_gather_program_persists_captured_query_membership_sidecars(
@@ -1631,8 +1645,7 @@ def test_vitality_only_failure_keeps_required_evidence_source_states_and_leakage
     monkeypatch.setattr(projection_stage, "evaluate_background_synthesis_triggers", capture)
 
     def run(root: Path, fail: bool):
-        (root / "acme").mkdir(parents=True)
-        (root / "acme" / "program.yaml").write_text("schema_version: '2.0'\nid: acme\nname: Acme\n", encoding="utf-8")
+        seed_gather_program(root)
 
         def report(*args, **kwargs):
             if fail:

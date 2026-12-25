@@ -10,8 +10,8 @@ import typer
 
 from src.core.archive_store import ConfirmedIssueArchivePaths
 from src.core.exceptions import ConfigError, ConfirmError
+from src.core.gather_unfinished import GatherMark, require_finished_gather
 from src.core.models import RunManifest, Snapshot
-from src.core.overrides_store import OverridesDocument
 from src.core.quality_gates import QualityGateReport
 from src.core.risk_register_engine import RiskDeltaPreviewEntry
 from src.core.snapshot_store import ArchiveLock, get_archive_root, recover_staging
@@ -42,12 +42,9 @@ class ConfirmResult:
     candidate: dict[str, Any] | None = None
 
 
-def validate_decision_strip_ack(
-    overrides_document: OverridesDocument,
-) -> tuple[str, ...]:
-    from src.commands import confirm as confirm_module
-
-    return confirm_module._validate_decision_strip_ack_impl(overrides_document)
+def load_draft_continuation_contract_path(edition_name: str, issue_number: int, *, programs_root: Path | None = None) -> Path | None:
+    from src.commands import confirm
+    return confirm._load_draft_continuation_contract_path_impl(edition_name, issue_number, **({"programs_root": programs_root} if programs_root is not None else {}))
 
 
 def preflight_confirm_workspace() -> tuple[Path, Path, Path]:
@@ -76,10 +73,12 @@ def preflight_confirm_workspace() -> tuple[Path, Path, Path]:
         raise typer.Exit(code=2) from error
 
 
-def recover_confirm_staging(edition: str, issue: int, archive_root: Path, *, programs_root: Path) -> None:
+def recover_confirm_staging(edition: str, issue: int, archive_root: Path, *, programs_root: Path, gather_mark: GatherMark | None) -> None:
     edition_root = get_archive_root(edition, archive_root, programs_root=programs_root)
     if (edition_root / "staging").exists() or (edition_root / ".staging-cleanup").exists():
         with ArchiveLock(edition_root):
+            if gather_mark is not None:
+                require_finished_gather(gather_mark.program_id, programs_root, since=gather_mark)
             recover_staging(edition, issue, archive_root, programs_root=programs_root)
 
 

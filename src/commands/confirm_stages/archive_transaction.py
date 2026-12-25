@@ -210,6 +210,7 @@ def execute_archive_transaction(
     acquire_lock: bool = True,
     removed_sections: tuple[str, ...] | None = None,
     use_structured_runner: bool = False,
+    confirmation_gather_mark: Any = None,
 ) -> ArchiveTransactionResult:
     selected_root_kwargs = {"programs_root": programs_root} if resolved_v2 is not None else {}
     edition_root = get_archive_root(edition_name, archive_root, **selected_root_kwargs)
@@ -226,6 +227,9 @@ def execute_archive_transaction(
             revalidate_evidence_fn()
             if revalidate_candidate_fn is not None:
                 revalidate_candidate_fn()
+            if program_id is not None:
+                from src.core.gather_unfinished import require_finished_gather
+                require_finished_gather(program_id, programs_root, since=confirmation_gather_mark)
             create_checkpoint_snapshot(program_id, issue_number, programs_root=programs_root) if program_id is not None else None
 
             staged_snapshot_path = write_confirmed_fn(

@@ -2513,6 +2513,10 @@ def test_generate_report_draft_v2_ai_seeds_empty_continuity_narratives_from_roll
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
     _enable_v2_program_ai(programs_root)
+    edition_path = programs_root / "acme" / "editions" / "acme_weekly.yaml"
+    edition = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    edition["carry_forward_prose"] = True
+    edition_path.write_text(yaml.safe_dump(edition, sort_keys=False), encoding="utf-8")
     _append_approved_v2_signal(
         programs_root,
         signal=Signal(

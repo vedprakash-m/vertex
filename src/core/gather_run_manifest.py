@@ -185,6 +185,9 @@ class WorkIQPlanReceipt:
     discard_reasons: tuple[tuple[str, int], ...] = ()
     no_transcript: int | None = None
     mcp_failure_category: str | None = None
+    route: str | None = None
+    pages: int | None = None
+    coverage: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -328,7 +331,7 @@ def _channel_outcome_hash_json(entry: ChannelOutcomeEntry) -> dict[str, Any]:
 
 def _plan_receipt_hash_json(receipt: WorkIQPlanReceipt) -> dict[str, Any]:
     payload = _to_jsonable(receipt)
-    for key in ("reason_category", "received", "kept", "discarded", "no_transcript", "mcp_failure_category"):
+    for key in ("reason_category", "received", "kept", "discarded", "no_transcript", "mcp_failure_category", "route", "pages", "coverage"):
         if getattr(receipt, key) is None:
             payload.pop(key, None)
     if not receipt.discard_reasons:
@@ -668,6 +671,8 @@ def _parse_workiq_receipt(receipt: Any) -> WorkIQPlanReceipt | None:
             discarded=_receipt_count(receipt.get("discarded")), discard_reasons=tuple(parsed_reasons),
             no_transcript=_receipt_count(receipt.get("no_transcript")),
             mcp_failure_category=receipt.get("mcp_failure_category"),
+            route=receipt.get("route"), pages=_receipt_count(receipt.get("pages")),
+            coverage=receipt.get("coverage"),
         )
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
@@ -896,17 +901,22 @@ def commit_staging_run(
     committed = _with_manifest_hash(committed, committed_hash)
 
     staging_dir = get_staging_run_dir(manifest.program_id, manifest.run_id, programs_root=programs_root)
+    from src.core.gather_unfinished import fence_gather_write
+    fence_gather_write("manifest")
     write_manifest(staging_dir, committed)
 
     committed_dir = get_committed_run_dir(manifest.program_id, manifest.run_id, programs_root=programs_root)
+    fence_gather_write("staging_move")
     _promote_dir(staging_dir, committed_dir)
 
+    fence_gather_write("latest_pointer")
     _write_pointer(
         get_latest_pointer_path(manifest.program_id, programs_root=programs_root),
         run_id=committed.run_id,
         manifest_hash=committed_hash,
     )
     if committed.required_scope_status is RequiredScopeStatus.FULL:
+        fence_gather_write("full_pointer")
         _write_pointer(
             get_latest_full_pointer_path(manifest.program_id, programs_root=programs_root),
             run_id=committed.run_id,
@@ -919,6 +929,7 @@ def commit_staging_run(
         manifest.run_id,
         programs_root=programs_root,
     )
+    fence_gather_write("fact_promotion")
     promote_uncommitted_gather_signal_facts(
         manifest.program_id,
         gather_run_id=manifest.run_id,
@@ -965,8 +976,16 @@ def record_failed_gather_run(
             finished_at=finished_at,
             programs_root=programs_root,
         )
-    except BaseException:
-        pass
+    except BaseException as failure:
+        exc.add_note(f"Gather failure recording failed: {failure}")
+        staging = get_staging_run_dir(manifest.program_id, manifest.run_id, programs_root=programs_root)
+        if not staging.exists():
+            try:
+                failed = _finalize(replace(manifest, failure_step=step, failure_category=classify_safely(exc)), GatherRunStatus.FAILED, finished_at=finished_at)
+                failed = _with_manifest_hash(failed, compute_manifest_hash(failed))
+                write_manifest(get_failed_run_dir(manifest.program_id, manifest.run_id, programs_root=programs_root), failed)
+            except BaseException as fallback:
+                exc.add_note(f"Gather failure fallback failed: {fallback}")
 
 
 def _finalize(manifest: GatherRunManifest, status: GatherRunStatus, *, finished_at: datetime) -> GatherRunManifest:

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import warn_finished_gather
 
 import csv
 from dataclasses import dataclass
@@ -62,6 +63,8 @@ def summarize_command(
     format: str = typer.Option("human", "--format", help="Output format: human, json, or csv."),
     use_structured_runner: bool = typer.Option(False, "--structured-runner", help="Opt into the W1.6 structured runner; legacy summaries remain the default."),
 ) -> None:
+    if warning := warn_finished_gather(program, PROGRAMS_ROOT):
+        typer.echo(warning, err=True)
     try:
         artifacts = summarize_program(
             program,

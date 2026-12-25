@@ -190,7 +190,7 @@ def test_merge_narratives_preserves_existing_creates_new_and_marks_removed(tmp_p
     active_dir = reports_root / EDITION_NAME / "narratives" / "issue_078"
     active_dir.mkdir(parents=True, exist_ok=True)
     (active_dir / "exec_summary.md").write_text("Author-edited summary.\n", encoding="utf-8")
-    (active_dir / "ws_old.md").write_text("Retired section content.\n", encoding="utf-8")
+    (active_dir / "ws_old.md").write_text("<!-- vertex:scaffold retired -->\n", encoding="utf-8")
 
     merged_dir = merge_narratives(
         edition=EDITION_NAME,
@@ -207,6 +207,25 @@ def test_merge_narratives_preserves_existing_creates_new_and_marks_removed(tmp_p
     assert narratives["exec_summary.md"] == "Author-edited summary.\n"
     assert narratives["ws_deployment_velocity.md"] == "Deployment velocity placeholder.\n"
     assert narratives["ws_old.md"].startswith(f"{REMOVED_SECTION_MARKER}\n")
+
+
+@pytest.mark.parametrize("preserve_authored", [False, True])
+def test_merge_narratives_keeps_inactive_authored_text_and_reactivates_it(tmp_path: Path, preserve_authored: bool) -> None:
+    reports = tmp_path / "reports"
+    directory = reports / EDITION_NAME / "narratives" / "issue_078"
+    directory.mkdir(parents=True)
+    authored = directory / "ws_old.md"
+    authored.write_text("Authored inactive section.\n", encoding="utf-8")
+    scaffold = directory / "ws_scaffold.md"
+    scaffold.write_text("<!-- vertex:scaffold retired -->\n", encoding="utf-8")
+    marked = directory / "ws_marked.md"
+    marked.write_text(f"{REMOVED_SECTION_MARKER}\n\nExisting marker.\n", encoding="utf-8")
+    merge_narratives(EDITION_NAME, 78, {}, reports, preserve_authored=preserve_authored)
+    assert authored.read_text(encoding="utf-8") == "Authored inactive section.\n"
+    assert scaffold.read_text(encoding="utf-8").startswith(f"{REMOVED_SECTION_MARKER}\n")
+    assert marked.read_text(encoding="utf-8") == f"{REMOVED_SECTION_MARKER}\n\nExisting marker.\n"
+    merge_narratives(EDITION_NAME, 78, {"ws_old.md": "New scaffold."}, reports, preserve_authored=preserve_authored)
+    assert load_narratives(EDITION_NAME, 78, reports)["ws_old.md"] == "Authored inactive section.\n"
 
 
 def test_merge_narratives_does_not_duplicate_removed_marker_for_seeded_removed_section(tmp_path: Path) -> None:

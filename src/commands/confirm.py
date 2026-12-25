@@ -23,7 +23,6 @@ from src.commands.confirm_stages.confirmation_candidate import confirm_ready_com
 from src.commands.confirm_stages.draft_loaders import load_draft_state as _load_draft_state  # noqa: F401
 from src.commands.confirm_stages.draft_loaders import load_readiness_gate_settings as _load_readiness_gate_settings
 from src.commands.confirm_stages.validation import build_stale_proposed_decision_warnings as _build_stale_proposed_decision_warnings
-from src.commands.confirm_stages.validation import validate_decision_strip_ack as _validate_decision_strip_ack_impl
 from src.commands.confirm_stages.validation import evaluate_stale_approvals as _evaluate_stale_approvals
 from src.commands.confirm_stages.validation import read_confirming_author as _read_confirming_author  # noqa: F401
 from src.commands.confirm_stages.claim_resolution import resolve_confirm_claim_extraction as _resolve_confirm_claim_extraction
@@ -39,7 +38,7 @@ from src.commands.confirm_stages.recovery import ConfirmFollowthrough, commit_co
 from src.commands.confirm_stages.signal_metrics import compute_provenance_confidence as _compute_provenance_confidence
 from src.commands.confirm_stages.signal_metrics import compute_source_health_pct as _compute_source_health_pct
 from src.commands.confirm_stages.optimization_proposals import write_optimization_proposals as _write_optimization_proposals
-from src.commands.confirm_stages.post_confirm_artifacts import confirm_additional_failures as _confirm_additional_failures_impl
+from src.commands.confirm_stages.post_confirm_artifacts import confirm_additional_failures_for_report as _confirm_additional_failures
 from src.commands.confirm_stages.post_confirm_artifacts import record_governed_feedback_for_v2 as _record_governed_feedback_for_v2_impl
 from src.commands.confirm_stages.post_confirm_artifacts import record_ncfl_proposals as _record_ncfl_proposals_impl
 from src.commands.confirm_stages.post_confirm_artifacts import record_review_tracking as _record_review_tracking_impl
@@ -53,15 +52,16 @@ from src.commands.confirm_stages.post_confirm_support import next_issue_number a
 from src.commands.confirm_stages.post_confirm_support import write_context_snapshot_for_issue as _write_context_snapshot_for_issue
 from src.commands.confirm_stages.facade_support import (
     ConfirmResult,
+    load_draft_continuation_contract_path as _load_draft_continuation_contract_path,
     assert_state_authority_for_confirm as _assert_state_authority_for_confirm,  # noqa: F401
     emit_source_health_alerts_best_effort as _emit_source_health_alerts_best_effort,
     preflight_confirm_workspace as _preflight_confirm_workspace, recover_confirm_staging,
-    validate_decision_strip_ack as _validate_decision_strip_ack,
 )
 from src.commands.confirm_stages.weekly_summary_card import post_confirm_weekly_summary_card as _post_confirm_weekly_summary_card  # noqa: F401
 from src.commands.confirm_stages.weekly_summary_card import validate_weekly_summary_card_request as _validate_weekly_summary_card_request  # noqa: F401
 from src.commands.doctor_checks.semantic_index_checks import semantic_index_enabled as _semantic_index_enabled
 from src.commands.report_email import _build_email_preheader, _build_email_subject
+from src.commands.report_health import _draft_risk_presentation_warning, _overlay_draft_risk_presentation
 from src.commands.report_narratives import _active_workstream_blurbs, _workstream_narrative_warnings
 from src.commands.report_prose_support import confirm_empty_workstreams, confirm_narrative_history, confirm_narrative_templates, confirm_workstream_citations, dashboard_chapter_notes, emit_confirm_prose_checks, forecast_workstreams
 from src.core.analytics_store import load_contradiction_state
@@ -81,6 +81,7 @@ from src.core.config_loader import EDITIONS_ROOT as _CONFIRM_EDITIONS_ROOT, PROG
 from src.core.continuation_contract import build_bridge_section_roster_ids, build_continuation_contract, fill_empty_workstream_gaps
 from src.core.delta_engine import build_deltas
 from src.core.edition_resolver import get_program_output_dir, resolve_edition, resolve_edition_paths as _resolve_edition_paths
+from src.core.gather_unfinished import guard_edition, require_finished_gather
 from src.core.effective_completeness import ado_population_known, parse_effective_completeness, source_completeness_notice
 from src.core.evidence_engine import build_evidence
 from src.core.exceptions import ConfigError, ConfirmError, StateError as _AlertStateError
@@ -141,31 +142,6 @@ from src.commands.report import _write_output_json, _write_output_text
 from src.core.vitality_reporting import build_vitality_archive_entry, build_vitality_section, vitality_settings_from_program
 
 
-def _confirm_additional_failures(
-    *,
-    overrides_document: OverridesDocument,
-    report: ReportData,
-    workstream_data: tuple[WorkstreamData, ...],
-    manifest: RunManifest,
-    ack_forecast: bool,
-    unresolved_scaffold_placeholders: dict[str, tuple[str, ...]],
-) -> tuple[str, ...]:
-    return _confirm_additional_failures_impl(
-        overrides_document=overrides_document,
-        report=report,
-        workstream_data=workstream_data,
-        manifest=manifest,
-        ack_forecast=ack_forecast,
-        unresolved_scaffold_placeholders=unresolved_scaffold_placeholders,
-        build_top_items_fn=_build_top_items,
-        count_new_high_dimensions_fn=_count_new_high_dimensions,
-        decision_strip_ack_required_fn=_decision_strip_ack_required,
-        validate_decision_strip_ack_fn=_validate_decision_strip_ack,
-        risk_level_high=RiskLevel.HIGH,
-        risk_level_blocked=RiskLevel.BLOCKED,
-    )
-
-
 def confirm_command(
     edition: str = typer.Option(..., "--edition", help="Edition name, e.g. myprogram_weekly."),
     issue: Annotated[int | None, typer.Option("--issue", help="Issue number to confirm. Defaults to next issue after archive index.")] = None,
@@ -185,6 +161,7 @@ def confirm_command(
     format: Annotated[str, typer.Option("--format", help="Output format: human or json.")] = "human",
 ) -> None:
     programs_root, _reports_root, archive_root = _preflight_confirm_workspace()
+    gather_mark = guard_edition(edition, programs_root)
     if untrusted and (reason is None or not reason.strip()):
         raise typer.BadParameter("--reason is required when --untrusted is used.")
     if not untrusted and reason is not None:
@@ -213,6 +190,7 @@ def confirm_command(
                 legacy_regex_extractor=legacy_regex_extractor, post_weekly_summary_card=post_weekly_summary_card,
                 skip_ncfl=skip_ncfl, use_structured_runner=use_structured_runner,
                 version=version, choice=_decode_choice(choice), force_gate=tuple(force_gate or ()),
+                gather_guard_mark=gather_mark,
             )
         except _ChartFreshnessExpired as exc:
             typer.echo(str(exc), err=True)
@@ -231,8 +209,8 @@ def confirm_command(
     if not dry_run and (not already_confirmed or can_resume):
         try:
             validate_choice(_decode_choice(choice), edition=edition, issue=resolved_issue, version=version)
-            recover_confirm_staging(edition, resolved_issue, archive_root, programs_root=programs_root)
-        except ConfirmError as exc:
+            recover_confirm_staging(edition, resolved_issue, archive_root, programs_root=programs_root, gather_mark=gather_mark)
+        except (ConfigError, ConfirmError) as exc:
             typer.echo(str(exc))
             raise typer.Exit(code=2) from exc
     # WS-1 §9a P1: archive integrity pre-flight — blocks dangling refs before writing a new confirmed entry.
@@ -301,8 +279,14 @@ def confirm_issue(
     candidate: bool = False,
     readiness: bool = False,
     emit_operator_checks: bool = True,
+    gather_guard_mark: Any = None,
 ) -> ConfirmResult:
     arguments = dict(locals())
+    roots = resolve_report_workspace_roots(
+        programs_root or (_CONFIRM_PROGRAMS_ROOT if _CONFIRM_PROGRAMS_ROOT != REPO_ROOT / "programs" else None),
+        reports_root, archive_root,
+    )
+    arguments["gather_guard_mark"] = gather_guard_mark if gather_guard_mark is not None else guard_edition(edition_name, roots[0])
     if not dry_run:
         validate_choice(choice, edition=edition_name, issue=issue_number, version=version)
         parse_forces(force_gate)
@@ -314,12 +298,9 @@ def confirm_issue(
             raise ConfirmError("A valid approved version hash is required.")
     if dry_run:
         return _confirm_issue_dry_run(arguments)
-    roots = resolve_report_workspace_roots(
-        programs_root or (_CONFIRM_PROGRAMS_ROOT if _CONFIRM_PROGRAMS_ROOT != REPO_ROOT / "programs" else None),
-        reports_root, archive_root,
-    )
     recovered = resume_confirmation(
         edition_name, issue_number, version, programs_root=roots[0], reports_root=roots[1], archive_root=roots[2],
+        gather_guard_mark=arguments["gather_guard_mark"],
     )
     if recovered is not None:
         return recovered
@@ -367,6 +348,7 @@ def _confirm_issue_impl(
     candidate: bool = False,
     readiness: bool = False,
     emit_operator_checks: bool = True,
+    gather_guard_mark: Any = None,
 ) -> ConfirmResult:
     preflight = _preflight or _load_confirm_preflight(
         edition_name, issue_number, reports_root=reports_root, archive_root=archive_root,
@@ -536,9 +518,12 @@ def _confirm_issue_impl(
     candidate_data = None
     confirmed_eml_bytes = confirmed_html_bytes = confirmed_md_bytes = None
     if candidate or readiness or not dry_run or version is not None:
+        if getattr(bundle, "program_id", None) is not None:
+            require_finished_gather(bundle.program_id, programs_root, since=gather_guard_mark)
         candidate_data = _prepare_confirmation_candidate(
             edition_name, issue_number, bundle, draft_state, draft_manifest, artifacts, forced_results, forces, failures, programs_root, review_bytes=review_bytes,
             write=candidate, reports_root=resolved_reports_root,
+            gather_guard_mark=gather_guard_mark,
         )
         if not dry_run or version is not None:
             require_version(version, candidate_data["version"])
@@ -760,6 +745,7 @@ def _confirm_issue_impl(
         extraction_mode=extraction_mode,
         evidence_fence_resources=evidence_fence_resources,
         revalidate_evidence_fn=revalidate_evidence,
+        confirmation_gather_mark=gather_guard_mark,
         revalidate_candidate_fn=(lambda: revalidate_confirmation_candidate(edition=edition_name, issue=issue_number, candidate=candidate_data, preflight=preflight, forces=forces, gates=qg_report.failing_results, choice=recorded_choice, archive_bytes=(confirmed_html_bytes, confirmed_md_bytes, confirmed_eml_bytes), snapshot_hash=hash_jsonable(artifacts[2]))) if not dry_run and candidate_data is not None and confirmed_html_bytes is not None and confirmed_md_bytes is not None and confirmed_eml_bytes is not None else None,
         build_confirmed_eml_bytes_fn=_build_confirmed_eml_bytes,
         confirmed_eml_bytes=confirmed_eml_bytes,
@@ -956,19 +942,6 @@ def _build_confirmed_eml_bytes(
         suggested_subject=suggested_subject,
         generated_at=generated_at,
         format_edition_title_fn=_format_edition_title,
-    )
-
-
-def _load_draft_continuation_contract_path(
-    edition_name: str,
-    issue_number: int,
-    *,
-    programs_root: Path | None = None,
-) -> Path | None:
-    return _load_draft_continuation_contract_path_impl(
-        edition_name,
-        issue_number,
-        programs_root=programs_root,  # type: ignore[arg-type]
     )
 
 
@@ -1250,7 +1223,7 @@ def _build_confirm_artifacts(
         archive_root,
         **({"programs_root": programs_root} if program_id is not None else {}),
     )
-    health = _build_health_summary(
+    health = _overlay_draft_risk_presentation(_build_health_summary(
         dimension_risks,
         continuity_snapshot,
         overrides_document=overrides_document,
@@ -1262,7 +1235,7 @@ def _build_confirm_artifacts(
         edition_type=report.edition,
         new_high_count=new_high_count,
         healthy_streak=healthy_streak, items=items, use_selected_empty_risks=True, program_id=program_id, programs_root=programs_root,
-    )
+    ), draft_state)
     forwarding_context = _resolve_forwarding_context(overrides_document, top_items, auto_suggestions)
     exec_authored = build_authored_ado_citations(exec_summary_text, organization=bundle.config.ado.organization, project=bundle.config.ado.project, pinned_items=pinned_items, limit=5)
     exec_summary_citations = merge_citations(exec_authored, build_inline_citations(items, evidence_by_item, ado_base_url=_ado_item_base_url(bundle)), limit=5)
@@ -1682,6 +1655,8 @@ def _build_confirm_artifacts(
         stale_narratives=(),
         stage="confirm",
     )
+    if (risk_warning := _draft_risk_presentation_warning(draft_state)) is not None:
+        warnings += (risk_warning,)
     return qg_report, warnings, snapshot, final_manifest, html_body, markdown_body, report, workstream_data, vitality_snapshot
 
 

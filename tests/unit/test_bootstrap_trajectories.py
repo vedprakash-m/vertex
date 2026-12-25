@@ -33,17 +33,17 @@ def test_bootstrap_trajectories_seeds_history_and_is_idempotent(monkeypatch, tmp
     item = bootstrap_trajectories.BootstrapWorkItem(
         id=91000001,
         state="At Risk",
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         target_date=date(2026, 6, 10),
         area_path="Example\\Contoso\\Acme",
         tags=("acme",),
         changed_date=datetime(2026, 5, 4, 10, 0, tzinfo=timezone.utc),
         revision_rows=(
-            _revision_row(1, datetime(2026, 4, 10, 9, 0, tzinfo=timezone.utc), "Active", "priya@example.com", "2026-05-20"),
-            _revision_row(2, datetime(2026, 4, 20, 9, 0, tzinfo=timezone.utc), "Active", "priya@example.com", "2026-05-27"),
-            _revision_row(3, datetime(2026, 4, 27, 9, 0, tzinfo=timezone.utc), "Active", "priya@example.com", "2026-06-03"),
-            _revision_row(4, datetime(2026, 5, 4, 9, 0, tzinfo=timezone.utc), "At Risk", "priya@example.com", "2026-06-10"),
+            _revision_row(1, datetime(2026, 4, 10, 9, 0, tzinfo=timezone.utc), "Active", "rowan@example.com", "2026-05-20"),
+            _revision_row(2, datetime(2026, 4, 20, 9, 0, tzinfo=timezone.utc), "Active", "rowan@example.com", "2026-05-27"),
+            _revision_row(3, datetime(2026, 4, 27, 9, 0, tzinfo=timezone.utc), "Active", "rowan@example.com", "2026-06-03"),
+            _revision_row(4, datetime(2026, 5, 4, 9, 0, tzinfo=timezone.utc), "At Risk", "rowan@example.com", "2026-06-10"),
         ),
     )
 

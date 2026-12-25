@@ -1385,7 +1385,7 @@ def test_generate_meeting_action_stages_staged_and_rejected_actions(monkeypatch,
 
     staged_action = MeetingAction(
         id="ma-staged", program_id="acme", meeting_ref="m1", commitment="Follow up with legal",
-        owner_alias="priya", due_date=None, linked_work_item_id=1001, blocks=(), source_span="span one",
+        owner_alias="rowan", due_date=None, linked_work_item_id=1001, blocks=(), source_span="span one",
         extraction_method="llm", status="staged",
     )
     rejected_action = MeetingAction(
@@ -1402,7 +1402,7 @@ def test_generate_meeting_action_stages_staged_and_rejected_actions(monkeypatch,
     )
 
     transcript_file = tmp_path / "transcript.txt"
-    transcript_file.write_text("We agreed that Priya will follow up with legal.", encoding="utf-8")
+    transcript_file.write_text("We agreed that Rowan will follow up with legal.", encoding="utf-8")
 
     result = runner.invoke(
         app,

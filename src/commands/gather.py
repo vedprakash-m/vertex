@@ -249,8 +249,10 @@ from src.core.workspace_lease import (
     LeaseRenewalFailed,
     acquire_lease,
     release_lease,
+    renew_lease,
 )
 from src.core.incident_journal_store import append_incident_entry
+from src.core.gather_unfinished import begin_gather_mark, clear_gather_mark, fence_gather_write, fenced_call, gather_marker_fence, run_facts_only, step_gather_mark
 from src.core.journal import archive_weekly_journal_files, archive_weekly_journal_files_by_retention, get_week_key
 from src.core.journal_retention import load_signal_retention_policy
 from src.core.knowledge_store import load_program_knowledge
@@ -285,7 +287,7 @@ from src.core.exceptions import AuthError, ConfigError, CredentialExpired, Query
 from src.core.failure_taxonomy import FailureCategory, classify_exception, safe_failure_suffix
 from src.core.leakage_detector import LeakageReport, detect_leakage, load_approved_workiq_signals
 from src.core.m365_signal_corpus import build_m365_corpus_texts_by_workstream, build_m365_reassign_corrections_by_workstream, build_m365_rejected_texts_by_workstream, load_approved_m365_corpus_signals
-from src.core.m365_identifiers import normalize_meeting_id, normalize_thread_id, safe_workiq_provider_error
+from src.core.m365_identifiers import normalize_meeting_id, normalize_thread_id
 from src.core.m365_registry_store import M365RegistryArtifact, build_auto_meeting_artifact_id, build_auto_thread_artifact_id, describe_current_m365_registry_promotion_blockers, ensure_m365_registry_bootstrap, is_current_m365_registry_promotion_candidate, load_m365_registry, read_m365_routing_feedback_events, refresh_m365_registry_metrics, tracked_registry_thread_ids, upsert_m365_registry_artifacts
 from src.core.metric_models import MetricObservation
 from src.core.integration_types import (
@@ -352,10 +354,12 @@ from src.m365.registry_id_discovery import (
     discover_meeting_id_candidates as _discover_meeting_id_candidates,
     discover_thread_id_candidates as _discover_thread_id_candidates,
 )
-from src.m365.teams_reader import TeamsReader
 from src.m365.transcript_reader import TranscriptReader
 from src.m365.workiq_ask_support import validate_structured_discovery_payload_with_diagnostics
 from src.m365.workiq_retriever import DeadlineBoundWorkIQBridge, WorkIQRunBudget, WORKIQ_RETRIEVAL_RESERVE_SECONDS
+from src.m365.workiq_direct import WorkIQDirectSession
+from src.commands.gather_workiq_direct import fetch_direct_plan, legacy_plan_payload
+from src.commands.gather_workiq_helpers import direct_workiq_lane
 
 
 class _GatherActorKwargs(TypedDict, total=False):
@@ -562,7 +566,7 @@ def gather_command(
     if facts_only:
         _now = datetime.now(timezone.utc)
         _programs_root = PROGRAMS_ROOT
-        _compute_and_persist_plane1_changes(program, _programs_root, _now)
+        _run_facts_only(program, _programs_root, _now)
         typer.echo(f"Facts-only mirror complete for {program}.")
         raise typer.Exit(code=0)
     _gather_banner = _surface_alert_banner(program, programs_root=PROGRAMS_ROOT)
@@ -570,7 +574,9 @@ def gather_command(
         typer.echo(_gather_banner, err=True)
     trace_path = get_command_trace_path(program, "gather") if verbose else None
     trace_logger: RunLoggerAdapter | None = None
-    if trace_path is not None:
+    def _start_trace() -> None:
+        nonlocal trace_logger
+        if trace_path is None or trace_logger is not None: return
         trace_logger = configure_file_logging(
             uuid.uuid4().hex,
             trace_path=trace_path,
@@ -579,6 +585,7 @@ def gather_command(
         trace_logger.info("gather command started", extra={"stage": "command", "program_id": program})
 
     def _emit_progress(event: GatherProgressEvent) -> None:
+        _start_trace()
         typer.echo(f"[{event.step_index}/{event.step_count}] {event.step_name} {event.elapsed_seconds:.2f}s | {event.detail}")
         if trace_logger is not None:
             trace_logger.info(
@@ -591,6 +598,15 @@ def gather_command(
                     "detail": event.detail,
                 },
             )
+
+    def _finish_trace(artifacts: GatherArtifacts) -> None:
+        _start_trace()
+        if trace_logger is not None:
+            trace_logger.info("gather command completed", extra={
+                "stage": "command", "program_id": artifacts.program_id,
+                "discovered_signals": artifacts.discovered_signals,
+                "new_signals": artifacts.new_signals, "ado_calls": artifacts.ado_calls,
+            })
 
     resolved_flags = _resolve_gather_flags(
         cadence=cadence,
@@ -632,6 +648,7 @@ def gather_command(
             accept_shrinkage=accept_shrinkage,
             source_export_counts=source_export_counts,
             use_structured_runner=use_structured_runner,
+            finish_trace=_finish_trace if verbose else None,
             **actor_kwargs,
         )
     except (GatherLeaseConflict, LeaseFencingTokenStale, LeaseRenewalFailed) as error:
@@ -674,16 +691,6 @@ def gather_command(
             f"  workstream: {blocked_artifact.workstream_id}, blocker: {blocked_artifact.blocker_reason}"
         )
     if trace_logger is not None and trace_path is not None:
-        trace_logger.info(
-            "gather command completed",
-            extra={
-                "stage": "command",
-                "program_id": artifacts.program_id,
-                "discovered_signals": artifacts.discovered_signals,
-                "new_signals": artifacts.new_signals,
-                "ado_calls": artifacts.ado_calls,
-            },
-        )
         echo_console_safe(f"Trace: {trace_path}")
     raise typer.Exit(code=_semantic_gather_exit_code(artifacts))
 
@@ -701,6 +708,14 @@ class GatherLeaseConflict(typer.BadParameter):
     the established validation-error surface, while ``gather_command`` can
     distinguish it from ordinary CLI argument errors and return exit 4.
     """
+
+
+def _run_facts_only(program_id: str, programs_root: Path, now: datetime) -> None:
+    _gather_program_path(program_id, programs_root)
+    try:
+        run_facts_only(program_id, programs_root, now, _compute_and_persist_plane1_changes)
+    except LeaseHeldByAnotherOwner as exc:
+        raise GatherLeaseConflict(f"Program '{program_id}' already has a gather running (lease held by {exc.holder!r} until {exc.expires_at.isoformat()}). Wait for it to finish or expire before retrying.") from exc
 
 
 def _has_required_scope_degradation(artifacts: GatherArtifacts) -> bool:
@@ -754,6 +769,7 @@ def gather_program(
     accept_shrinkage: bool = False,
     actor_identity_type: str = ACTOR_IDENTITY_INTERACTIVE,
     source_export_counts: dict[str, int] | None = None,
+    finish_trace: Callable[[GatherArtifacts], None] | None = None,
 ) -> GatherArtifacts:
     """D-13/Sec 4.6 lifecycle wrapper around the actual gather implementation.
 
@@ -779,6 +795,9 @@ def gather_program(
     never affects discovery/hydration behavior itself.
     """
     resolved_programs_root = programs_root or PROGRAMS_ROOT
+    program_path = _gather_program_path(program_id, resolved_programs_root)
+    if _parse_program(load_yaml_mapping(program_path), program_path).ado is None:
+        raise typer.BadParameter(f"Program '{program_id}' is missing ado configuration.")
     if actor_identity_type == ACTOR_IDENTITY_SCHEDULED:
         require_scheduled_gather_authorized(
             program_id,
@@ -791,6 +810,7 @@ def gather_program(
     )
     deferred_ado_verifications: list[Callable[[], None]] = []
     implementation_step = "implementation"
+    direct_session = WorkIQDirectSession() if include_workiq else None
 
     def mark_implementation_step(value: str) -> None:
         nonlocal implementation_step
@@ -834,12 +854,8 @@ def gather_program(
             gather_run_id=gather_run_id,
             deferred_ado_verifications=deferred_ado_verifications if gather_run_id is not None else None,
             failure_step=mark_implementation_step if gather_run_id is not None else None,
+            direct_session=direct_session,
         )
-
-    # D-24's off mode is an explicit compatibility path. It neither creates
-    # lifecycle artifacts nor stamps records with a gather-run ID.
-    if runtime_policy.run_manifest_mode == "off":
-        return run_implementation(None)
 
     lifecycle_started_at = datetime.now(timezone.utc)
     lease_owner = f"vertex_gather:{uuid.uuid4().hex[:12]}"
@@ -862,6 +878,24 @@ def gather_program(
         # Renew throughout recovery and setup as well as the gather itself.
         lease_heartbeat = LeaseRenewalHeartbeat(lease, programs_root=resolved_programs_root)
         lease_heartbeat.start()
+        run_id = f"gather-{new_ulid(lifecycle_started_at)}"
+        begin_gather_mark(program_id, resolved_programs_root, run_id, lifecycle_started_at)
+        if runtime_policy.run_manifest_mode == "off":
+            with gather_marker_fence(program_id, resolved_programs_root, run_id, lease=lease_heartbeat.renew_now):
+                artifacts = run_implementation(None)
+                if deferred_ado_verifications:
+                    for acknowledge in deferred_ado_verifications:
+                        fence_gather_write("ado_verification")
+                        acknowledge()
+                if finish_trace is not None:
+                    fenced_call("verbose_trace", finish_trace, artifacts)
+                fence_gather_write("clear")
+                clear_gather_mark(program_id, resolved_programs_root, run_id, lease_owner=lease.owner, fencing_token=lease.fencing_token)
+                return artifacts
+        def fence_gather(step: str) -> None:
+            lease_heartbeat.renew_now(); step_gather_mark(program_id, resolved_programs_root, run_id, step)
+        renew_lease(lease, programs_root=resolved_programs_root)
+        step_gather_mark(program_id, resolved_programs_root, run_id, "quarantine")
         quarantine_abandoned_staging_runs(
             program_id,
             finished_at=lifecycle_started_at,
@@ -882,7 +916,6 @@ def gather_program(
                 "Committed gather evidence is invalid. Run `vertex doctor` and repair gather evidence before retrying."
             ) from exc
 
-        run_id = f"gather-{new_ulid(lifecycle_started_at)}"
         running_manifest = GatherRunManifest(
             run_id=run_id,
             status=GatherRunStatus.RUNNING,
@@ -894,11 +927,14 @@ def gather_program(
             scope_as_of=as_of or lifecycle_started_at,
             required_scope_status=RequiredScopeStatus.FULL,
         )
+        renew_lease(lease, programs_root=resolved_programs_root)
+        step_gather_mark(program_id, resolved_programs_root, run_id, "staging_manifest")
         create_staging_manifest(running_manifest, programs_root=resolved_programs_root)
 
         step: str | None = None
         try:
-            artifacts = run_implementation(run_id)
+            with gather_marker_fence(program_id, resolved_programs_root, run_id, lease=lease_heartbeat.renew_now):
+                artifacts = run_implementation(run_id)
             # Fence immediately before promotion preparation; a newer holder must
             # prevent this run from becoming the committed manifest.
             step = "promotion_fence"
@@ -980,8 +1016,10 @@ def gather_program(
             # The sidecars are written before the final manifest so the hashes cover
             # exactly the data atomically promoted with that manifest.
             step = "ado_sidecar"
+            fence_gather(step)
             write_ado_items(staging_dir, ado_items)
             step = "query_sidecar"
+            fence_gather(step)
             write_query_results_sidecar(staging_dir, query_results)
             step = "ado_hash"
             ado_hash = hash_ado_items(ado_items)
@@ -1020,7 +1058,21 @@ def gather_program(
                 latency=(finished_at - lifecycle_started_at).total_seconds(),
             )
             step = "promotion"
-            commit_staging_run(final_manifest, finished_at=finished_at, programs_root=resolved_programs_root)
+            fence_gather(step)
+            with gather_marker_fence(program_id, resolved_programs_root, run_id, lease=lease_heartbeat.renew_now):
+                commit_staging_run(final_manifest, finished_at=finished_at, programs_root=resolved_programs_root)
+            if deferred_ado_verifications:
+                for acknowledge in deferred_ado_verifications:
+                    step = "ado_verification"
+                    fence_gather(step)
+                    acknowledge()
+            if finish_trace is not None:
+                step = "verbose_trace"
+                fence_gather(step)
+                finish_trace(artifacts)
+            step = "clear"
+            fence_gather(step)
+            clear_gather_mark(program_id, resolved_programs_root, run_id, lease_owner=lease.owner, fencing_token=lease.fencing_token)
         except BaseException as exc:
             promotion_staged = True
             if step == "promotion":
@@ -1030,25 +1082,28 @@ def gather_program(
                     pass
             if step == "promotion" and not promotion_staged:
                 exc.add_note("Gather step: promotion")
-            else:
-                record_failed_gather_run(running_manifest, exc, step or implementation_step,
-                    finished_at=datetime.now(timezone.utc), programs_root=resolved_programs_root,
-                    fail_writer=fail_staging_run)
+            try:
+                renew_lease(lease, programs_root=resolved_programs_root)
+            except BaseException as fence_error:
+                exc.add_note(f"Gather failure-manifest fence failed: {fence_error}"); raise exc from None
+            record_failed_gather_run(running_manifest, exc, step or implementation_step,
+                finished_at=datetime.now(timezone.utc), programs_root=resolved_programs_root,
+                fail_writer=fail_staging_run)
             raise
-        if deferred_ado_verifications:
-            lease_heartbeat.renew_now()
-            for acknowledge in deferred_ado_verifications:
-                acknowledge()
         return artifacts
     finally:
         try:
-            if lease_heartbeat is not None:
-                lease_heartbeat.stop()
+            if direct_session is not None:
+                direct_session.close()
         finally:
-            release_lease(
-                lease_heartbeat.handle if lease_heartbeat is not None else lease,
-                programs_root=resolved_programs_root,
-            )
+            try:
+                if lease_heartbeat is not None:
+                    lease_heartbeat.stop()
+            finally:
+                release_lease(
+                    lease_heartbeat.handle if lease_heartbeat is not None else lease,
+                    programs_root=resolved_programs_root,
+                )
 
 
 def _gather_program_impl(
@@ -1089,6 +1144,7 @@ def _gather_program_impl(
     gather_run_id: str | None = None,
     deferred_ado_verifications: list[Callable[[], None]] | None = None,
     failure_step: Callable[[str], None] | None = None,
+    direct_session: WorkIQDirectSession | None = None,
 ) -> GatherArtifacts:
     def mark_step(value: str) -> None:
         if failure_step is not None:
@@ -1193,7 +1249,7 @@ def _gather_program_impl(
         incomplete = tuple(
             f"WorkIQ query incomplete: {receipt.query_name}."
             for receipt in plan_receipts
-            if receipt.status in {"incomplete", "error"}
+            if receipt.status in {"incomplete", "error", "failed", "stopped_by_limit", "death_mid_run"} or receipt.reason_category == "death_mid_run"
         ) if channel == "workiq" else ()
         channel_outcomes.append(
             ChannelOutcomeEntry(
@@ -1210,6 +1266,7 @@ def _gather_program_impl(
     gather_started_at = datetime.now(timezone.utc)  # WS-17: anchor run_telemetry
     gather_v2_enabled = _gather_v2_enabled()
     if program.m365 is not None and program.m365.enabled:
+        fence_gather_write("m365_bootstrap")
         ensure_m365_registry_bootstrap(
             program_id,
             workstreams=workstreams,
@@ -1217,6 +1274,7 @@ def _gather_program_impl(
             as_of=current_time,
         )
     mark_step("prepare")
+    fence_gather_write("journal_archive")
     prepare_started_at = perf_counter()
     archived_journal_paths = _archive_stale_weekly_journal_files(
         program_id,
@@ -1366,6 +1424,7 @@ def _gather_program_impl(
                     program_id=program_id,
                     programs_root=resolved_programs_root,
                     integration_error_sink=integration_error_details,
+                    require_direct_route=direct_session is not None,
                     live_fetch_fn=lambda: _build_workiq_signals(
                         program=program,
                         program_id=program_id,
@@ -1385,6 +1444,7 @@ def _gather_program_impl(
                         total_budget_seconds=workiq_total_budget_seconds,
                         workiq_run_budget=workiq_phase_budget,
                         deadline_bridge_sink=deadline_bridge_sink,
+                        direct_session=direct_session,
                         plan_receipt_sink=workiq_plan_receipts,
                         plan_receipt_callback=lambda receipt: echo_console_safe(format_workiq_receipt(receipt)),
                     ),
@@ -2042,6 +2102,7 @@ def _gather_program_impl(
     auto_reviews_written = persistence_result.auto_reviews_written
     pending_review = persistence_result.pending_review
 
+    fence_gather_write("ingestion")
     _record_optional_source_ingestion_runs(
         program_id=program_id,
         as_of=current_time,
@@ -2055,6 +2116,7 @@ def _gather_program_impl(
         integration_error_details=tuple(integration_error_details),
     )
 
+    fence_gather_write("kpi")
     _project_kpi_signals_to_observations(
         program_id,
         programs_root=resolved_programs_root,
@@ -2066,6 +2128,7 @@ def _gather_program_impl(
 
     # Must run after signal_store.append() so the contradiction engine reads the
     # post-persistence signal set rather than the pre-dedupe baseline.
+    fence_gather_write("contradictions")
     _refresh_contradiction_state(
         program_id,
         items=items,
@@ -2083,6 +2146,7 @@ def _gather_program_impl(
     )
 
     mark_step("projection")
+    fence_gather_write("trajectories")
     projection_result = run_projection_stage(
         ProjectionStageInput(
             program=program,
@@ -2127,6 +2191,7 @@ def _gather_program_impl(
         )
 
     mark_step("hypotheses")
+    fence_gather_write("hypotheses")
     proposed_hypotheses = _run_hypothesis_proposers(
         program_id,
         programs_root=resolved_programs_root,
@@ -2378,7 +2443,7 @@ def _compute_and_persist_plane1_changes(
         program_id,
         programs_root,
         gathered_at,
-        load_program_facts=load_program_facts,
+        load_program_facts=lambda *args, **kwargs: fenced_call("plane1_facts_open", load_program_facts, *args, **kwargs),
         project_milestones=project_milestones,
         project_risk_entries=project_risk_entries,
         project_decision_entries=project_decision_entries,
@@ -2386,7 +2451,7 @@ def _compute_and_persist_plane1_changes(
         project_workstreams=project_workstreams,
         load_plane1_last_seen=load_plane1_last_seen,
         compute_plane1_changes=compute_plane1_changes,
-        append_plane1_changes=append_plane1_changes,
+        append_plane1_changes=lambda *args, **kwargs: fenced_call("plane1_changelog", append_plane1_changes, *args, **kwargs),
         build_plane1_snapshot=build_plane1_snapshot,
         shadow_write_plane1_snapshot=shadow_write_plane1_snapshot,
         persist_program_fact_snapshot=persist_program_fact_snapshot,
@@ -2395,13 +2460,17 @@ def _compute_and_persist_plane1_changes(
     )
 
 
-def _load_program_context(program_id: str, programs_root: Path) -> tuple[Program, tuple[Workstream, ...]]:
-    program_dir = programs_root / program_id
-    if not program_dir.exists():
+def _gather_program_path(program_id: str, programs_root: Path) -> Path:
+    path = programs_root / program_id / "program.yaml"
+    if not path.is_file():
         raise typer.BadParameter(f"Unknown program '{program_id}'.")
-    raw_program = load_yaml_mapping(program_dir / "program.yaml")
+    return path
+
+
+def _load_program_context(program_id: str, programs_root: Path) -> tuple[Program, tuple[Workstream, ...]]:
+    path = _gather_program_path(program_id, programs_root)
     return (
-        _parse_program(raw_program, program_dir / "program.yaml"),
+        _parse_program(load_yaml_mapping(path), path),
         tuple(load_current_workstreams(program_id, programs_root=programs_root)),
     )
 
@@ -3922,6 +3991,7 @@ def _build_workiq_signals(
     workiq_run_budget: WorkIQRunBudget | None = None,
     deadline_bridge_sink: list[DeadlineBoundWorkIQBridge] | None = None,
     workiq_clock: Callable[[], float] | None = None,
+    direct_session: WorkIQDirectSession | None = None,
 ) -> tuple[Signal, ...]:
     if program.m365 is None or not program.m365.enabled:
         raise typer.BadParameter(f"Program '{program_id}' is missing enabled m365 configuration.")
@@ -3957,6 +4027,8 @@ def _build_workiq_signals(
         )
     )
     initial_workiq_run_budget = deadline_bridge.budget
+    if direct_session is not None:
+        direct_session.phase_deadline = initial_workiq_run_budget.absolute_deadline()
     initial_workiq_run_budget.retrieval_reserve_seconds = min(
         WORKIQ_RETRIEVAL_RESERVE_SECONDS, initial_workiq_run_budget.max_wall_clock_seconds / 2,
     )
@@ -4018,6 +4090,8 @@ def _build_workiq_signals(
     if deadline_bridge_sink is not None:
         deadline_bridge_sink.append(deadline_bridge)
     bridge_client: Any = deadline_bridge
+    if direct_session is not None:
+        bridge_client.direct_session = direct_session
     tracked_workstream_ids_by_m365_id = _tracked_workstream_ids_by_m365_id(
         registry_artifacts,
         feedback_events=feedback_events if programs_root is not None else (),
@@ -4028,6 +4102,7 @@ def _build_workiq_signals(
     rejected_invalid_record_count = 0
     unusable_response_count = 0
     budget_signal_added = False
+    direct_start_reported = False
     if immediately_exhausted:
         initial_workiq_run_budget.mark_pending_incomplete()
         signals.append(_build_workiq_plan_budget_signal(
@@ -4050,6 +4125,7 @@ def _build_workiq_signals(
             elapsed_seconds=0.0,
             started_at=plan_started_at,
             reason_category="not_started" if immediately_exhausted else None,
+            route="direct_fetch" if direct_session is not None and direct_workiq_lane(plan.query_name) else None,
         )
         if plan_receipt_sink is not None:
             plan_receipt_sink.append(started_receipt)
@@ -4071,6 +4147,7 @@ def _build_workiq_signals(
         structured_rejected = 0
         provider_discarded = 0
         calls_before = initial_workiq_run_budget.calls_made
+        direct = None
         begin_transport_scope = getattr(
             bridge_client,
             "begin_workiq_transport_scope",
@@ -4084,6 +4161,26 @@ def _build_workiq_signals(
                     bridge_client.last_mcp_error()
                     or "WorkIQ phase deadline or call budget exhausted."
                 )
+            elif direct_session is not None and direct_workiq_lane(plan.query_name):
+                direct_workstream = next((item for item in workstreams if item.id == plan.workstream_id), None)
+                direct_sources = direct_workstream.signal_sources if direct_workstream is not None else None
+                direct_lookback = (direct_sources.workiq_discovery_lookback_days if direct_sources is not None
+                    and direct_sources.workiq_discovery_lookback_days is not None else
+                    program.m365.retrieval.discovery_lookback_days if program.m365.retrieval else 7)
+                direct = fetch_direct_plan(session=direct_session, plan=plan, as_of=as_of,
+                    workstreams=workstreams, budget=initial_workiq_run_budget, lookback=direct_lookback)
+                payload = direct.payload
+                received = direct.received
+                for reason, count in direct.discarded.items():
+                    discard_reasons[reason] = discard_reasons.get(reason, 0) + count
+                if direct.reason:
+                    receipt_error = direct.reason
+                if direct.reason in {"not_read", "never_started"}:
+                    initial_workiq_run_budget.mark_incomplete(plan.query_name, direct.reason)
+                    if not direct_start_reported:
+                        direct_start_reported = True
+                        _append_integration_error_once(integration_error_sink, source="workiq", stage="gather",
+                            error="WorkIQ direct session could not start; moved lanes were not read.")
             elif plan.mcp_tool is None:
                 payload = bridge_client.ask_workiq(
                     plan.question or "",
@@ -4120,125 +4217,15 @@ def _build_workiq_signals(
                     ):
                         if count:
                             discard_reasons[reason] = discard_reasons.get(reason, 0) + count
-            elif plan.query_name.startswith("meeting_series:") or plan.mcp_tool == "calendar_gather":
-                calendar_client = create_graph_calendar_client(bridge_client)
-                page = calendar_client.search_events(
-                    query=plan.question or "",
-                    limit=int((plan.tool_args or {}).get("limit", _M365_DISCOVERY_RESULT_LIMIT)),
-                    timeout_seconds=effective_timeout,
-                )
-                provider_discarded = getattr(page, "discarded_count", 0)
-                if provider_discarded:
-                    for reason, count in getattr(page, "discard_reasons", ()):
-                        discard_reasons[reason] = discard_reasons.get(reason, 0) + count
-                    if not getattr(page, "discard_reasons", ()):
-                        discard_reasons["no_time"] = provider_discarded
-                received = len(page.records) + provider_discarded
-                raw_count = workiq_record_count(getattr(bridge_client, "last_workiq_payload", None))
-                if raw_count is not None and (raw_count > 1 or not page.records):
-                    received = raw_count
-                if not page.records:
-                    calendar_error = bridge_client.last_mcp_error()
-                    if calendar_error:
-                        receipt_error = calendar_error
-                        initial_workiq_run_budget.note_provider_error(calendar_error)
-                        if not provider_discarded:
-                            received = None
-                transcript_reader = TranscriptReader(bridge_client) if plan.include_transcripts else None
-                allowed_ids = {normalize_thread_id(thread_id) for thread_id in plan.allowed_thread_ids if normalize_thread_id(thread_id)}
-                meetings_payload: list[dict[str, Any]] = []
-                for record in page.records:
-                    record_meeting_id = normalize_thread_id(record.meeting_id or record.source_id or record.web_url)
-                    record_series_id = normalize_thread_id(record.series_master_id)
-                    if allowed_ids and record_meeting_id not in allowed_ids and record_series_id not in allowed_ids:
-                        record_counts["discarded"] += 1
-                        discard_reasons["scope_mismatch"] = discard_reasons.get("scope_mismatch", 0) + 1
-                        continue
-                    transcript_lookup_id = record.meeting_id or record.source_id
-                    transcript = (
-                        transcript_reader.get_transcript(meeting_id=transcript_lookup_id)
-                        if transcript_reader is not None and transcript_lookup_id
-                        else None
-                    )
-                    if transcript is None and plan.include_transcripts and transcript_lookup_id:
-                        if record.source_id and record.start_at:
-                            no_transcript += 1
-                    if transcript is None and transcript_reader is not None and transcript_lookup_id:
-                        transcript_error = bridge_client.last_mcp_error()
-                        if transcript_error:
-                            if any(word in transcript_error.casefold() for word in ("timed out", "timeout", "deadline", "budget exhausted")):
-                                initial_workiq_run_budget.mark_incomplete(
-                                    f"transcript:{transcript_lookup_id}", "cut_off",
-                                )
-                                initial_workiq_run_budget.mark_incomplete(plan.query_name, "cut_off")
-                            receipt_error = receipt_error or transcript_error
-                    if transcript is None and plan.include_transcripts and not record.source_id and record.start_at:
-                        discard_reasons["no_identity"] = discard_reasons.get("no_identity", 0) + 1
-                        continue
-                    meetings_payload.append(
-                        {
-                            "eventId": record.source_id,
-                            "meetingId": transcript.meeting_id if transcript and transcript.meeting_id else record.meeting_id,
-                            "transcriptId": (
-                                transcript.transcript_id or transcript.meeting_id or record.meeting_id
-                                if transcript else None
-                            ),
-                            "seriesMasterId": record.series_master_id,
-                            "occurrenceId": record.occurrence_id,
-                            "subject": transcript.title if transcript and transcript.title else record.subject,
-                            "summary": transcript.content if transcript and transcript.content else None,
-                            "webUrl": transcript.web_url if transcript and transcript.web_url else record.web_url,
-                            "startDateTime": transcript.captured_at if transcript and transcript.captured_at else record.start_at,
-                            "endDateTime": record.end_at,
-                        }
-                    )
-                payload = {"meetings": meetings_payload}
             else:
-                tool_args = dict(plan.tool_args or {})
-                if plan.mcp_tool == "search_emails":
-                    mail_client = create_graph_mail_client(bridge_client)
-                    mail_page = mail_client.search_emails(
-                        query=plan.question or str(tool_args.get("query") or ""),
-                        limit=int(tool_args.get("limit", _M365_DISCOVERY_RESULT_LIMIT)),
-                        timeout_seconds=effective_timeout,
-                    )
-                    payload = {"emails": [_mail_record_payload(record) for record in mail_page.records]}
-                    received = workiq_record_count(getattr(bridge_client, "last_workiq_payload", None))
-                    if received is None and not bridge_client.last_mcp_error():
-                        received = len(mail_page.records)
-                    if not mail_page.records:
-                        mail_error = safe_workiq_provider_error(bridge_client.last_mcp_error(), sensitive=plan.question)
-                        if mail_error:
-                            receipt_error = mail_error
-                            initial_workiq_run_budget.note_provider_error(mail_error)
-                elif plan.mcp_tool == "teams_chat":
-                    teams_reader = TeamsReader(bridge_client)
-                    teams_page = teams_reader.search_messages(
-                        channel=str(tool_args.get("channel") or "all"),
-                        query=plan.question or str(tool_args.get("query") or ""),
-                        since=_optional_string(tool_args.get("since")),
-                        limit=int(tool_args.get("limit", _M365_DISCOVERY_RESULT_LIMIT)),
-                        timeout_seconds=effective_timeout,
-                    )
-                    payload = {"messages": [_teams_record_payload(record) for record in teams_page.records]}
-                    received = workiq_record_count(getattr(bridge_client, "last_workiq_payload", None))
-                    if received is None and not bridge_client.last_mcp_error():
-                        received = len(teams_page.records)
-                    if not teams_page.records:
-                        teams_error = safe_workiq_provider_error(bridge_client.last_mcp_error(), sensitive=plan.question)
-                        if teams_error:
-                            receipt_error = teams_error
-                            initial_workiq_run_budget.note_provider_error(teams_error)
-                else:
-                    payload = bridge_client.invoke_mcp_tool(
-                        "workiq",
-                        plan.mcp_tool,
-                        tool_args,
-                        timeout_seconds=effective_timeout,
-                    )
+                payload, received, no_transcript, receipt_error = legacy_plan_payload(plan, bridge_client, effective_timeout, _M365_DISCOVERY_RESULT_LIMIT, initial_workiq_run_budget, discard_reasons,
+                    calendar_factory=create_graph_calendar_client, mail_factory=create_graph_mail_client, transcript_factory=TranscriptReader)
+                if plan.query_name.startswith("meeting_series:") or plan.mcp_tool == "calendar_gather":
+                    provider_discarded = discard_reasons.get("no_time", 0) + discard_reasons.get("no_usable_record", 0)
             if (
                 payload is None
                 and plan.mcp_tool is not None
+                and not (direct_session is not None and direct_workiq_lane(plan.query_name))
                 and callable(
                     getattr(bridge_client, "workiq_mcp_circuit_open", None)
                 )
@@ -4257,7 +4244,7 @@ def _build_workiq_signals(
                 callable(getattr(bridge_client, "workiq_mcp_circuit_open", None))
                 and bridge_client.workiq_mcp_circuit_open()
             )
-            if plan.mcp_tool is not None and circuit_open:
+            if plan.mcp_tool is not None and circuit_open and not (direct_session is not None and direct_workiq_lane(plan.query_name)):
                 try:
                     payload = bridge_client.ask_workiq(
                         plan.question or "",
@@ -4324,8 +4311,8 @@ def _build_workiq_signals(
             else ("finished" if receipt_error is None else "error"),
             elapsed_seconds=perf_counter() - plan_started_perf,
             error=receipt_error,
-            reason_category=workiq_mcp_failure_category(bridge_client) or workiq_reason_category(receipt_error),
-            mcp_failure_category=workiq_mcp_failure_category(bridge_client),
+            reason_category=(workiq_mcp_failure_category(bridge_client) if direct is None else None) or workiq_reason_category(receipt_error),
+            mcp_failure_category=workiq_mcp_failure_category(bridge_client) if direct is None else None,
             started_at=plan_started_at,
             finished_at=datetime.now(timezone.utc),
         )
@@ -4370,6 +4357,16 @@ def _build_workiq_signals(
             finished_receipt = finalize_workiq_receipt(finished_receipt, received=received,
                 kept=record_counts["kept"], discarded=discarded, reasons=discard_reasons,
                 no_transcript=no_transcript)
+        if direct is not None:
+            finished_receipt = replace(finished_receipt, route="direct_fetch", pages=direct.pages,
+                coverage="candidate_only" if direct_workiq_lane(plan.query_name) != "meeting_series" else None)
+            if direct.reason in {"not_read", "never_started", "death_mid_run"}:
+                finished_receipt = replace(finished_receipt, status=direct.reason, reason_category=direct.reason)
+            elif direct.reason == "stopped_by_limit":
+                finished_receipt = replace(finished_receipt, status="stopped_by_limit", reason_category=direct.reason)
+            elif direct.reason:
+                finished_receipt = replace(finished_receipt, status="incomplete" if direct.received else "failed",
+                    reason_category=direct.reason)
         if plan_receipt_sink is not None:
             plan_receipt_sink.append(finished_receipt)
         if plan_receipt_callback is not None:
@@ -4455,7 +4452,8 @@ def _build_workiq_signals(
                 observed_signals=signals, programs_root=programs_root, deadline=deadline, clock=resolved_workiq_clock),
             discover=lambda receipts: _run_m365_discovery_pass(
                 program_id=program_id, as_of=as_of, workstreams=workstreams, bridge_client=bridge_client,
-                topic_router=resolved_topic_router, programs_root=programs_root, plan_receipt_sink=receipts),
+                topic_router=resolved_topic_router, programs_root=programs_root, plan_receipt_sink=receipts,
+                lookback_days=program.m365.retrieval.discovery_lookback_days if program.m365 and program.m365.retrieval else 14),
             load_registry=lambda: load_m365_registry(program_id, programs_root).artifacts,
             observed_threads=_observed_m365_thread_ids, observed_series=_observed_m365_series_ids,
             refresh=lambda threads, series: refresh_m365_registry_metrics(

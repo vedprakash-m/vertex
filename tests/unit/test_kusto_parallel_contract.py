@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import threading
 import time
+import concurrent.futures
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -349,3 +351,253 @@ def test_sequential_mode_never_runs_more_than_one_query_at_once(tmp_path: Path) 
 
     assert max_observed_in_flight == 1
     assert [rs.query_id for rs in result.resources.result_sets] == query_ids
+
+
+def test_overlapping_deadlines_and_queued_query(tmp_path: Path) -> None:
+    queries = tuple(_query(q) for q in ("first", "second", "queued"))
+    registrations = tuple(_registration(q.id) for q in queries)
+    release = threading.Event()
+    started = set()
+    lock = threading.Lock()
+
+    def execute(query: KustoQuery) -> list[dict[str, object]]:
+        with lock:
+            started.add(query.id)
+        if query.id != "queued":
+            release.wait(5)
+        return [{"id": query.id}]
+
+    provider = KustoHydrationProvider(executor=execute, query_loader=lambda *_, **__: queries)
+    try:
+        start = time.monotonic()
+        result = provider.hydrate(registrations, _NOW, "demo", KustoHydrationConfig(
+            programs_root=tmp_path, max_concurrency=2, per_query_timeout_seconds=1))
+        elapsed = time.monotonic() - start
+    finally:
+        release.set()
+    assert elapsed < 1.8
+    assert started == {"first", "second"}
+    assert result.failed_ref_ids == tuple((q, "kusto_query") for q in ("first", "second", "queued"))
+    assert "not started" in result.errors[2].message
+    assert result.errors[2].failure_category.value == "query_timeout"
+    assert result.errors[2].retryable is False
+    assert result.errors[2].outcome == "not_started"
+
+
+def test_completed_late_result_is_rejected(tmp_path: Path, monkeypatch) -> None:
+    import src.core.kusto_hydration as module
+    queries = tuple(_query(q) for q in ("first", "second", "fast"))
+    registrations = tuple(_registration(q.id) for q in queries)
+    release = threading.Event()
+    started = {query.id: threading.Event() for query in queries}
+    fast_finished = threading.Event()
+    clock = [0.0]
+    monkeypatch.setattr(module, "monotonic_time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    class Pool(concurrent.futures.ThreadPoolExecutor):
+        def submit(self, fn, registration, query, *args):
+            future = super().submit(fn, registration, query, *args)
+            if query.id == "fast":
+                future.add_done_callback(lambda _: fast_finished.set())
+            return future
+
+    monkeypatch.setattr(module.concurrent.futures, "ThreadPoolExecutor", Pool)
+
+    def execute(query: KustoQuery) -> list[dict[str, object]]:
+        started[query.id].set()
+        if query.id != "fast":
+            assert release.wait(5)
+        return [{"id": query.id}]
+
+    provider = KustoHydrationProvider(executor=execute, query_loader=lambda *_, **__: queries)
+    outcome = []
+    thread = threading.Thread(target=lambda: outcome.append(provider.hydrate(
+        registrations, _NOW, "demo", KustoHydrationConfig(
+            programs_root=tmp_path, max_concurrency=3, per_query_timeout_seconds=1))))
+    thread.start()
+    assert all(event.wait(5) for event in started.values())
+    assert fast_finished.wait(5)
+    clock[0] = 1.1
+    release.set()
+    thread.join(5)
+    result = outcome[0]
+    assert result.hydrated_ref_ids == (("fast", "kusto_query"),)
+    assert result.failed_ref_ids == (("first", "kusto_query"), ("second", "kusto_query"))
+
+
+def test_queued_query_that_starts_after_its_deadline_is_not_executed(tmp_path: Path, monkeypatch) -> None:
+    import src.core.kusto_hydration as module
+    queries = tuple(_query(q) for q in ("first", "second", "queued"))
+    registrations = tuple(_registration(q.id) for q in queries)
+    started = {query.id: threading.Event() for query in queries}
+    release = threading.Event()
+    queued_submitted = threading.Event()
+    cancelled = {query.id: threading.Event() for query in queries}
+    clock = [0.0]
+    monkeypatch.setattr(module, "monotonic_time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    class Pool(concurrent.futures.ThreadPoolExecutor):
+        def submit(self, fn, registration, query, *args):
+            future = super().submit(fn, registration, query, *args)
+            if query.id == "queued":
+                queued_submitted.set()
+            return future
+
+    monkeypatch.setattr(module.concurrent.futures, "ThreadPoolExecutor", Pool)
+
+    def execute(query: KustoQuery, token: KustoCancellationToken) -> list[dict[str, object]]:
+        started[query.id].set()
+        if query.id != "queued":
+            token.wait(5)
+            cancelled[query.id].set()
+            assert release.wait(5)
+        return [{"id": query.id}]
+
+    provider = KustoHydrationProvider(executor=lambda _: [], cancellable_executor=execute,
+                                      query_loader=lambda *_, **__: queries)
+    outcome = []
+    thread = threading.Thread(target=lambda: outcome.append(provider.hydrate(
+        registrations, _NOW, "demo", KustoHydrationConfig(
+            programs_root=tmp_path, max_concurrency=2, per_query_timeout_seconds=1))))
+    thread.start()
+    assert started["first"].wait(5) and started["second"].wait(5)
+    assert queued_submitted.wait(5)
+    clock[0] = 1.1
+    assert cancelled["first"].wait(5) and cancelled["second"].wait(5)
+    release.set()
+    thread.join(5)
+    result = outcome[0]
+    assert not started["queued"].is_set()
+    assert result.failed_ref_ids[-1] == ("queued", "kusto_query")
+    assert result.errors[-1].outcome == "not_started"
+
+
+def test_in_time_result_survives_blocked_worker_notification(tmp_path: Path, monkeypatch) -> None:
+    import src.core.kusto_hydration as module
+    query = _query("race")
+    notifying = threading.Event()
+    allow_notification = threading.Event()
+    notified = threading.Event()
+    main_thread = threading.current_thread()
+    real_condition = threading.Condition
+
+    def now() -> float:
+        if threading.current_thread() is main_thread:
+            return 1.3 if notifying.is_set() else 0.0
+        return 0.2
+
+    class Condition(real_condition):
+        worker_entries = 0
+
+        def __enter__(self):
+            if threading.current_thread() is main_thread:
+                assert notifying.wait(5)
+            else:
+                self.worker_entries += 1
+                if self.worker_entries == 2:
+                    notifying.set()
+                    assert allow_notification.wait(5)
+            return super().__enter__()
+
+        def notify_all(self):
+            super().notify_all()
+            if self.worker_entries == 2:
+                notified.set()
+
+    monkeypatch.setattr(module, "monotonic_time", SimpleNamespace(monotonic=now))
+    monkeypatch.setattr(module, "threading", SimpleNamespace(Condition=Condition, Event=threading.Event))
+    provider = KustoHydrationProvider(executor=lambda _: [{"id": query.id}],
+                                      query_loader=lambda *_, **__: (query,))
+    try:
+        result = provider.hydrate((_registration(query.id),), _NOW, "demo", KustoHydrationConfig(
+            programs_root=tmp_path, max_concurrency=2, per_query_timeout_seconds=1))
+    finally:
+        allow_notification.set()
+        assert notified.wait(5)
+    assert result.hydrated_ref_ids == (("race", "kusto_query"),)
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_completed_unexpected_exception_obeys_deadline(tmp_path: Path, monkeypatch, late: bool) -> None:
+    import src.core.kusto_hydration as module
+    query = _query("race")
+    clock = [0.0]
+    real_pool = concurrent.futures.ThreadPoolExecutor
+    finished = threading.Event()
+
+    class Pool(real_pool):
+        def submit(self, *args, **kwargs):
+            future = super().submit(*args, **kwargs)
+            future.add_done_callback(lambda _: finished.set())
+            assert finished.wait(5)
+            return future
+
+    def execute(_: KustoQuery) -> list[dict[str, object]]:
+        clock[0] = 1.1 if late else 0.9
+        raise AssertionError("unexpected worker error")
+
+    monkeypatch.setattr(module.concurrent.futures, "ThreadPoolExecutor", Pool)
+    monkeypatch.setattr(module, "monotonic_time", SimpleNamespace(monotonic=lambda: clock[0]))
+    provider = KustoHydrationProvider(executor=execute, query_loader=lambda *_, **__: (query,))
+    config = KustoHydrationConfig(
+        programs_root=tmp_path, max_concurrency=2, per_query_timeout_seconds=1,
+    )
+    if late:
+        result = provider.hydrate((_registration(query.id),), _NOW, "demo", config)
+        assert result.failed_ref_ids == (("race", "kusto_query"),)
+        assert "worker finished after its deadline" in result.errors[0].message
+    else:
+        with pytest.raises(AssertionError, match="unexpected worker error"):
+            provider.hydrate((_registration(query.id),), _NOW, "demo", config)
+
+
+def test_deadlines_watched_independently_of_registration_order(tmp_path: Path, monkeypatch) -> None:
+    import src.core.kusto_hydration as module
+    queries = tuple(_query(q) for q in ("first", "second"))
+    registrations = tuple(_registration(q.id) for q in queries)
+    first_start = threading.Event()
+    first_started = threading.Event()
+    second_started = threading.Event()
+    second_cancelled = threading.Event()
+    release_first = threading.Event()
+    clock = [0.0]
+    monkeypatch.setattr(module, "monotonic_time", SimpleNamespace(monotonic=lambda: clock[0]))
+    real_pool = concurrent.futures.ThreadPoolExecutor
+
+    class Pool(real_pool):
+        def submit(self, fn, registration, query, *args, **kwargs):
+            if query.id == "first":
+                def delayed():
+                    assert first_start.wait(5)
+                    return fn(registration, query, *args, **kwargs)
+                return super().submit(delayed)
+            return super().submit(fn, registration, query, *args, **kwargs)
+
+    monkeypatch.setattr(module.concurrent.futures, "ThreadPoolExecutor", Pool)
+    def execute(query: KustoQuery, token: KustoCancellationToken) -> list[dict[str, object]]:
+        if query.id == "second":
+            second_started.set()
+            token.wait(5)
+            second_cancelled.set()
+        else:
+            first_started.set()
+            assert release_first.wait(5)
+        return [{"id": query.id}]
+    provider = KustoHydrationProvider(executor=lambda _: [], cancellable_executor=execute,
+                                      query_loader=lambda *_, **__: queries)
+    outcome = []
+    thread = threading.Thread(target=lambda: outcome.append(provider.hydrate(
+        registrations, _NOW, "demo", KustoHydrationConfig(
+            programs_root=tmp_path, max_concurrency=2, per_query_timeout_seconds=1))))
+    thread.start()
+    assert second_started.wait(5)
+    clock[0] = .5
+    first_start.set()
+    assert first_started.wait(5)
+    clock[0] = 1.1
+    assert second_cancelled.wait(5)
+    release_first.set()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert outcome[0].failed_ref_ids == (("second", "kusto_query"),)
+    assert outcome[0].hydrated_ref_ids == (("first", "kusto_query"),)

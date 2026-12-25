@@ -592,28 +592,28 @@
     "rendered": "vertex prep --edition "
   },
   {
-    "request": "owner pack for priya",
+    "request": "owner pack for rowan",
     "command": "owner-pack",
     "args": [
       "--program",
       "",
       "--owner",
-      "priya"
+      "rowan"
     ],
     "warnings": [],
-    "rendered": "vertex owner-pack --program  --owner priya"
+    "rendered": "vertex owner-pack --program  --owner rowan"
   },
   {
-    "request": "show owner pack for Priya",
+    "request": "show owner pack for Rowan",
     "command": "owner-pack",
     "args": [
       "--program",
       "",
       "--owner",
-      "priya"
+      "rowan"
     ],
     "warnings": [],
-    "rendered": "vertex owner-pack --program  --owner priya"
+    "rendered": "vertex owner-pack --program  --owner rowan"
   },
   {
     "request": "give me owner pack for jordan",
@@ -628,16 +628,16 @@
     "rendered": "vertex owner-pack --program  --owner jordan"
   },
   {
-    "request": "show me Priya's owner pack",
+    "request": "show me Rowan's owner pack",
     "command": "owner-pack",
     "args": [
       "--program",
       "",
       "--owner",
-      "priya"
+      "rowan"
     ],
     "warnings": [],
-    "rendered": "vertex owner-pack --program  --owner priya"
+    "rendered": "vertex owner-pack --program  --owner rowan"
   },
   {
     "request": "give me Jordan's owner pack",

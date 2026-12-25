@@ -86,7 +86,7 @@ from src.commands.report_ai import _build_report_ai_trace_run_id, _resolve_repor
 from src.core.trusted_baseline_store import load_trusted_baseline_issue
 from src.commands.report_ai import _signal_context_lines
 from src.commands.report_ai import _synthesize_v2_ai_content as _synthesize_v2_ai_content_impl
-from src.commands.report_health import _build_health_summary
+from src.commands.report_health import _build_health_summary, _draft_risk_presentation
 from src.commands.report_health import _build_milestone_health_summary
 from src.commands.report_health import _build_risk_register_summary
 from src.commands.report_health import _compute_prior_risk_load
@@ -383,6 +383,23 @@ class DraftState:
     # C.167: binds the draft to the program context it was generated from.
     program_context_sha256: str | None = None
     source_completeness: EffectiveCompleteness | None = None
+    risk_register_summary: str | None = None
+    risk_register_truth_level: str | None = None
+    risk_register_disputed: bool = False
+    risk_register_stale_evidence: bool = False
+    risk_register_includes_unconfirmed_sources: bool = False
+    risk_render_warning: str | None = None
+
+    def with_risk_presentation(self, health: HealthSummary) -> DraftState:
+        presentation = _draft_risk_presentation(health)
+        return replace(
+            self, risk_register_summary=presentation.risk_register_summary,
+            risk_register_truth_level=presentation.risk_register_truth_level,
+            risk_register_disputed=presentation.risk_register_disputed,
+            risk_register_stale_evidence=presentation.risk_register_stale_evidence,
+            risk_register_includes_unconfirmed_sources=presentation.risk_register_includes_unconfirmed_sources,
+            risk_render_warning=presentation.risk_render_warning,
+        )
 
 
 def _program_context_sha256(bundle: Any) -> str | None:
@@ -1349,7 +1366,7 @@ def _generate_report_draft_from_context(ctx: StageContext) -> DraftArtifacts:
             exec_summary_text=render_exec_summary_text,
             source_completeness=report.source_completeness,
             program_context_sha256=_program_context_sha256(bundle),
-        ),
+        ).with_risk_presentation(render_state.health),
     )
     adaptive_card_paths = _write_report_adaptive_cards(
         bundle=bundle,
@@ -1459,6 +1476,7 @@ def _generate_lookback_draft(
     kusto_query_executor: KustoQueryExecutor | None = None,
     risk_entries: tuple[RiskEntry, ...] | list[RiskEntry] | None = None,
     use_structured_runner: bool = False,
+    gather_guard_mark: Any = None,
 ) -> DraftArtifacts:
     if programs_root is not None:
         _resolve_artifact_edition(edition_name, reports_root, programs_root)
@@ -2020,6 +2038,9 @@ def _generate_lookback_draft(
     manifest_path: Path | None = None
     snapshot_path: Path | None = None
     output_dir = get_program_output_dir(edition_name, programs_root=programs_root)
+    if resolved_edition is not None:
+        from src.core.gather_unfinished import require_finished_gather
+        require_finished_gather(resolved_edition.program.id, programs_root, since=gather_guard_mark)
     output_dir.mkdir(parents=True, exist_ok=True)
     issue_dir = output_dir / f"issue_{resolved_issue_number:03d}"
     quality_matrix_md_path = _write_output_text(

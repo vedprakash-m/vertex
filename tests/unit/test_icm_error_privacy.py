@@ -37,7 +37,10 @@ _AUTH_METHOD = "SYNTHETICPRIVATEAUTHMETHOD"
 
 @pytest.fixture
 def scenario(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
+    from tests.support.gather_config_fixture import seed_gather_program
+
     root = tmp_path / "programs"
+    seed_gather_program(root, _PROGRAM_ID)
     db_root = tmp_path / "db"
     monkeypatch.setenv("VERTEX_DB_PATH", str(db_root))
     program = Program(

@@ -24,6 +24,7 @@ from src.core.failure_taxonomy import FailureCategory, safe_failure_suffix
 from src.core.integration_types import DiscoveryCompleteness, HydrationMode, HydrationResult, RunContext, ScopeStatusKind
 from src.core.models_v2 import IntegrationError
 from src.core.gather_run_manifest import ChannelOutcomeEntry
+from src.core.gather_unfinished import fence_gather_write
 from src.commands.gather_pipeline.support import enrich_resources, sanitize_discovery_result
 
 
@@ -239,6 +240,7 @@ def run_channel(
         adf_config = None
     policy = channel_execution_policy_for(channel, config=adf_config) if adf_config is not None else None
     if not run_ctx.dry_run:
+        fence_gather_write("uil_status")
         store.ensure_status_transitions(channel)
     should_discover = run_ctx.force_discovery or store.is_discovery_stale(
         channel,
@@ -350,6 +352,7 @@ def run_channel(
                 )
             else:
                 try:
+                    fence_gather_write("uil_registry")
                     delta = store.apply_discovery_result(
                         discovery_result,
                         ttl_days=binding.config.ttl_days,
@@ -358,6 +361,7 @@ def run_channel(
                 except ShrinkageGuardError as error:
                     delta = error.computed_delta
                     for scope_id, status in discovery_result.scope_statuses.items():
+                        fence_gather_write("uil_scope_status")
                         store.record_scope_status(
                             channel,
                             scope_id,
@@ -485,11 +489,13 @@ def run_channel(
             ),
         )
         if deferred_verifications is None:
+            fence_gather_write("ado_verification")
             acknowledge()
         else:
             deferred_verifications.append(acknowledge)
     if hydration_result.failed_ref_ids:
         if not run_ctx.dry_run:
+            fence_gather_write("uil_hydration_failed")
             store.mark_hydration_failed(
                 channel,
                 hydration_result.failed_ref_ids,
@@ -644,6 +650,7 @@ def run_channel_with_extraction(
         # (same shape rationale as `relations` above); getattr degrades to an
         # empty lookup (all-None owner/workstream) for any other channel.
         item_lookup = _build_relation_item_lookup(getattr(hydration_result.resources, "work_items", ()))
+        fence_gather_write("uil_relation_sync")
         _sync_relation_dependencies_best_effort(
             program_id,
             relations,

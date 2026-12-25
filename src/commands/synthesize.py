@@ -1,4 +1,6 @@
 from __future__ import annotations
+from src.core.gather_unfinished import fence_gather_write, internal_gather_service, is_internal_gather_service, require_finished_gather
+from src.core.exceptions import ConfigError
 
 import csv
 from dataclasses import dataclass
@@ -232,6 +234,9 @@ def synthesize_command(
         raise click.exceptions.Exit(code=0)
     except SynthesizerError as error:
         raise typer.BadParameter(str(error)) from error
+    except ConfigError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=2) from error
 
     if format == "human":
         typer.echo(f"Synthesis proposal stored for {result.program_id}/{result.workstream_id}.")
@@ -343,6 +348,8 @@ def synthesize_workstream(
         programs_root=resolved_programs_root,
         editions_root=resolved_editions_root,
     )
+    internal = is_internal_gather_service(resolved_program_id, resolved_programs_root)
+    mark = None if internal else require_finished_gather(resolved_program_id, resolved_programs_root)
     proposal_context = _resolve_proposal_context(
         edition_id=edition_id,
         programs_root=resolved_programs_root,
@@ -445,6 +452,10 @@ def synthesize_workstream(
 
     grounding = validate_synthesis_grounding(draft.synthesis, signals=workstream_signals)
     resolved_reviewer = _default_reviewer_identity(reviewer)
+    if internal:
+        fence_gather_write("background_synthesis")
+    else:
+        require_finished_gather(resolved_program_id, resolved_programs_root, since=mark)
     # D-30: garbage-collect stale pending proposals (TTL 14d) on each synthesis
     # run so the central proposal store cannot accumulate unboundedly.
     expire_stale_ai_proposals(
@@ -491,6 +502,11 @@ def synthesize_workstream(
         risk_count=len(open_risks),
         action_count=len(open_actions),
     )
+
+
+def synthesize_workstream_internal(*, program_id: str, workstream_id: str, programs_root: Path, as_of: datetime) -> SynthesizeResult:
+    with internal_gather_service(program_id, programs_root):
+        return synthesize_workstream(workstream_id=workstream_id, program_id=program_id, reviewer="system", programs_root=programs_root, now_provider=lambda: as_of)
 
 
 def _resolve_program_id(

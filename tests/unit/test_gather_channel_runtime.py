@@ -448,6 +448,8 @@ def test_run_channel_with_extraction_computes_relation_scope_from_hydrated_ref_i
     # work items actually queried this cycle), not left None/unset, so the
     # closure logic can distinguish real removal evidence from "not fetched."
     from src.core.integration_types import ADOHydrationOutput, RelationKind, RelationTargetKind, WorkItemRelation
+    from src.core.gather_unfinished import begin_gather_mark, gather_marker_fence, require_finished_gather
+    from src.core.exceptions import ConfigError
 
     current_time = datetime(2026, 5, 24, 12, 0, tzinfo=timezone.utc)
     relation = WorkItemRelation(
@@ -461,16 +463,20 @@ def test_run_channel_with_extraction_computes_relation_scope_from_hydrated_ref_i
     captured: dict[str, object] = {}
 
     def _fake_sync(program_id, relations, *, scope_item_ids, item_lookup=None, programs_root):
+        with pytest.raises(ConfigError, match="step uil_relation_sync"):
+            require_finished_gather(program_id, programs_root)
         captured["relations"] = relations
         captured["scope_item_ids"] = scope_item_ids
         captured["item_lookup"] = item_lookup
 
     monkeypatch.setattr(channel_runtime, "_sync_relation_dependencies_best_effort", _fake_sync)
 
-    channel_runtime.run_channel_with_extraction(
-        binding, store, program_id="demo", since=current_time - timedelta(days=14),
-        verified_at=current_time, run_ctx=run_ctx, programs_root=tmp_path,
-    )
+    begin_gather_mark("demo", tmp_path, "one", current_time)
+    with gather_marker_fence("demo", tmp_path, "one", lease=lambda: None):
+        channel_runtime.run_channel_with_extraction(
+            binding, store, program_id="demo", since=current_time - timedelta(days=14),
+            verified_at=current_time, run_ctx=run_ctx, programs_root=tmp_path,
+        )
 
     assert captured["relations"] == (relation,)
     assert captured["scope_item_ids"] == frozenset({101, 102})

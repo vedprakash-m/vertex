@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import require_finished_gather
 
 import os
 import shlex
@@ -86,6 +87,8 @@ def run_edit(
     rerun_runner: RerunRunner | None = None,
 ) -> EditResult:
     validate_report_workspace(programs_root=programs_root, reports_root=reports_root, archive_root=archive_root)
+    paths = resolve_edition_paths(edition_name, programs_root=programs_root)
+    mark = require_finished_gather(paths.program_id, programs_root) if paths is not None else None
     latest_issue_number = _latest_draft_issue_number(edition_name, programs_root=programs_root)
     resolved_issue_number = issue_number or latest_issue_number
     # A confirmed (published) issue is a permanent record — its narrative source
@@ -97,6 +100,8 @@ def run_edit(
         or is_issue_confirmed(edition_name, resolved_issue_number, archive_root=archive_root)
     )
 
+    if paths is not None and not read_only:
+        require_finished_gather(paths.program_id, programs_root, since=mark)
     target_path, section_id, created = _prepare_edit_target(
         edition_name=edition_name,
         section=section,

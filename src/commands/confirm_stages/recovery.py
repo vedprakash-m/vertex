@@ -98,6 +98,7 @@ def commit_confirmation(
 
 def resume_confirmation(
     edition: str, issue: int, version: str | None, *, programs_root: Path, reports_root: Path, archive_root: Path,
+    gather_guard_mark: Any = None,
 ) -> ConfirmResult | None:
     from src.commands import confirm
     from src.commands.confirm_stages.archive_transaction import (
@@ -108,6 +109,8 @@ def resume_confirmation(
     staging = edition_root / "staging"
     if not staging.exists() and not (edition_root / ".staging-cleanup").exists():
         return None
+    from src.core.gather_unfinished import guard_edition
+    guard_edition(edition, programs_root, since=gather_guard_mark)
     with ArchiveLock(edition_root):
         pending = recover_staging(edition, issue, archive_root, programs_root=programs_root)
         if pending is None:

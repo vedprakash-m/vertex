@@ -258,7 +258,7 @@ def shadow_write_plane1_snapshot(
     programs_root: Path | None = None,
 ) -> None:
     store = ProgramFactStore(program_id, home_root=home_root, db_root=db_root)
-    written_fact_count = 0
+    facts: list[ProgramFactInput] = []
     for entity_key, fields in snapshot.items():
         if "/" not in entity_key:
             continue
@@ -269,7 +269,7 @@ def shadow_write_plane1_snapshot(
         for field, value in fields.items():
             if field.startswith("_"):
                 continue
-            store.append_fact(
+            facts.append(
                 ProgramFactInput(
                     fact_type=f"plane1.{entity_type}.{field}",
                     scope="program",
@@ -285,9 +285,8 @@ def shadow_write_plane1_snapshot(
                     precedence=FactPrecedence.ACTIVE_PM_JUDGMENT,
                     created_by="vertex.gather",
                 ),
-                recorded_at=recorded_at,
             )
-            written_fact_count += 1
+    written_fact_count = len(store.append_facts(facts, recorded_at=recorded_at))
     # ADF-W2.12: one trace link per snapshot write (not per field-fact -- a
     # snapshot can touch hundreds of entity/field pairs, so a per-fact link
     # would flood the ledger for no added debugging value over one summary

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import guard_edition, require_finished_gather
 
 import csv
 import json
@@ -36,6 +37,7 @@ from src.core.snapshot_store import ARCHIVE_ROOT
 from src.core.store_factory import build_signal_store_for_program_id
 from src.core.telemetry_summary import build_program_telemetry_summary
 from src.core.trusted_baseline_store import load_trusted_baseline_issue
+from src.core.workspace_paths import REPO_ROOT, resolve_command_report_workspace_roots
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,29 +87,34 @@ def generate_deck_companion(
     archive_root: Path | None = None,
     output_root: Path | None = None,
 ) -> DeckCompanionArtifacts:
-    resolved_reports_root = reports_root or REPORTS_ROOT
-    resolved_archive_root = archive_root or ARCHIVE_ROOT
-    resolved_programs_root = resolved_reports_root.parent / "programs"
-    resolved_editions_root = resolved_reports_root.parent / "editions"
+    programs_root, resolved_reports_root, resolved_archive_root = resolve_command_report_workspace_roots(
+        reports_root=reports_root if reports_root is not None else (REPORTS_ROOT if REPORTS_ROOT != REPO_ROOT / "reports" else None),
+        archive_root=archive_root if archive_root is not None else (ARCHIVE_ROOT if ARCHIVE_ROOT != REPO_ROOT / "archive" else None),
+    )
+    resolved_editions_root = programs_root.parent / "editions"
+    guard_edition(edition_name, programs_root)
 
     bundle = load_bundle(
         edition_name,
         reports_root=resolved_reports_root,
-        programs_root=resolved_programs_root,
+        programs_root=programs_root,
+        editions_root=resolved_editions_root,
     )
     resolved_v2 = resolve_edition(
         edition_name,
-        programs_root=resolved_programs_root,
+        programs_root=programs_root,
+        editions_root=resolved_editions_root,
     )
     if resolved_v2 is None:
         raise typer.BadParameter(f"Edition '{edition_name}' could not be resolved.")
+    mark = require_finished_gather(resolved_v2.program.id, programs_root)
     resolved_issue_number = _resolve_issue_number(
         edition_name=edition_name,
         issue_number=issue_number,
         archive_root=resolved_archive_root,
     )
-    draft_state = _load_draft_state(edition_name, resolved_issue_number, programs_root=resolved_programs_root)
-    manifest_path = get_manifest_path(edition_name, resolved_issue_number, programs_root=resolved_programs_root)
+    draft_state = _load_draft_state(edition_name, resolved_issue_number, programs_root=programs_root)
+    manifest_path = get_manifest_path(edition_name, resolved_issue_number, programs_root=programs_root)
     if not manifest_path.exists():
         raise typer.BadParameter(
             f"Draft manifest not found at {manifest_path}. Run `vertex report --dry-run --edition {edition_name} --issue {resolved_issue_number}` first."
@@ -126,7 +133,7 @@ def generate_deck_companion(
         edition_name,
         before_issue_number=resolved_issue_number,
         editions_root=resolved_editions_root,
-        programs_root=resolved_programs_root,
+        programs_root=programs_root,
     )
     previous_snapshot, previous_issue_number = _load_previous_snapshot(
         edition_name=edition_name,
@@ -172,7 +179,7 @@ def generate_deck_companion(
         issue_number=resolved_issue_number,
         as_of=generated_at,
         last_confirmed_at=(latest_confirmed_entry.generated_at if latest_confirmed_entry is not None else None),
-        programs_root=resolved_programs_root,
+        programs_root=programs_root,
     )
     freshness_report = build_freshness_report(
         current_items=items,
@@ -193,11 +200,11 @@ def generate_deck_companion(
     )
     signal_store = build_signal_store_for_program_id(
         resolved_v2.program.id,
-        programs_root=resolved_programs_root,
+        programs_root=programs_root,
     )
     _reality = ProgramReality.load(
         resolved_v2.program.id,
-        programs_root=resolved_programs_root,
+        programs_root=programs_root,
         archive_root=resolved_archive_root,
         edition_name=edition_name,
         assessment_as_of=data_as_of,
@@ -213,12 +220,12 @@ def generate_deck_companion(
             )
             if signal_source_family(signal.source) == "icm"
         ),
-        open_asks=load_open_decision_asks(resolved_v2.program.id, programs_root=resolved_programs_root),
+        open_asks=load_open_decision_asks(resolved_v2.program.id, programs_root=programs_root),
         overdue_actions=assess_action_staleness(
             tuple(a.record for a in _reality.actions()),
             data_as_of.date(),
         ),
-        open_claims=load_open_claims(resolved_v2.program.id, programs_root=resolved_programs_root),
+        open_claims=load_open_claims(resolved_v2.program.id, programs_root=programs_root),
         risk_entries=tuple(a.record for a in _reality.risks()),
         ado_item_base_url=_ado_item_base_url(bundle),
     )
@@ -239,19 +246,19 @@ def generate_deck_companion(
         eta_forecasts=eta_forecasts,
         raw_program=resolved_v2.raw_program if resolved_v2 is not None else {},
         program_id=resolved_v2.program.id,
-        programs_root=resolved_programs_root,
+        programs_root=programs_root,
         reality=_reality,
         open_issue_rows=_build_deck_issue_rows(issue_projections, eta_forecasts=eta_forecasts),
         key_decision_rows=_build_deck_decision_rows(
             program_id=resolved_v2.program.id,
             as_of=data_as_of,
-            programs_root=resolved_programs_root,
+            programs_root=programs_root,
             reality=_reality,
         ),
         key_assumption_rows=_build_deck_assumption_rows(
             program_id=resolved_v2.program.id,
             as_of=data_as_of,
-            programs_root=resolved_programs_root,
+            programs_root=programs_root,
             reality=_reality,
         ),
         open_ask_rows=open_ask_rows,
@@ -259,8 +266,9 @@ def generate_deck_companion(
     )
     markdown_body = DeckRenderer(edition_name, reports_root=resolved_reports_root).render(deck_context)
     assert_bundle_rendered_artifacts_clean({"deck": markdown_body}, bundle)
+    require_finished_gather(resolved_v2.program.id, programs_root, since=mark)
     markdown_path = _write_output_text(
-        get_program_output_dir(edition_name, programs_root=resolved_programs_root) / f"issue_{resolved_issue_number:03d}" / f"issue_{resolved_issue_number:03d}.deck.md",
+        get_program_output_dir(edition_name, programs_root=programs_root) / f"issue_{resolved_issue_number:03d}" / f"issue_{resolved_issue_number:03d}.deck.md",
         markdown_body,
     )
     return DeckCompanionArtifacts(issue_number=resolved_issue_number, markdown_path=markdown_path)

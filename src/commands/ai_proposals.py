@@ -18,6 +18,7 @@ content-addressed, QG-29-released persistence and read gate
 """
 
 from __future__ import annotations
+from src.core.gather_unfinished import guarded_gather_entry, check_gather_before_write, require_finished_gather
 
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
@@ -155,6 +156,7 @@ def list_proposals_command(
 
 
 @app.command("generate")
+@guarded_gather_entry(program="program", root=lambda: PROGRAMS_ROOT, cli=True)
 def generate_proposal_command(
     program: str = typer.Option(..., "--program", help="Program id, e.g. myprogram."),
     type: str = typer.Option(..., "--type", help=f"One of: {', '.join(_GENERATABLE_TYPES)}."),
@@ -271,6 +273,7 @@ _FEATURE_NAME_BY_TYPE: dict[str, str] = {
 }
 
 
+@guarded_gather_entry(program="program_id", root=lambda: PROGRAMS_ROOT)
 def generate_ai_review_proposal(
     *,
     program_id: str,
@@ -495,6 +498,7 @@ def _generate_risk(
                 f"programs/{program_id}/journal/ai_release_audit.jsonl for the reason. Nothing was staged."
             ),
         )
+    check_gather_before_write()
     stage_proposal(program_id, "risk", proposal, programs_root=programs_root)
     return GenerateProposalResult(
         proposal_type="risk", staged_ids=(proposal.id,),
@@ -546,6 +550,7 @@ def _generate_governance_decision_brief(
                 f"programs/{program_id}/journal/ai_release_audit.jsonl for the reason. Nothing was staged."
             ),
         )
+    check_gather_before_write()
     stage_proposal(program_id, "governance_decision_brief", proposal, programs_root=programs_root)
     return GenerateProposalResult(
         proposal_type="governance_decision_brief", staged_ids=(proposal.id,),
@@ -606,6 +611,7 @@ def _generate_dependency_blast_radius(
                 f"programs/{program_id}/journal/ai_release_audit.jsonl for the reason. Nothing was staged."
             ),
         )
+    check_gather_before_write()
     stage_proposal(program_id, "dependency_blast_radius", proposal, programs_root=programs_root)
     return GenerateProposalResult(
         proposal_type="dependency_blast_radius", staged_ids=(proposal.id,),
@@ -752,6 +758,7 @@ def _generate_meeting_action(
     staged_ids: list[str] = []
     rejected_count = 0
     for action in result.actions:
+        check_gather_before_write()
         stage_proposal(program_id, "meeting_action", action, programs_root=programs_root)
         if action.status == "rejected":
             rejected_count += 1
@@ -808,6 +815,7 @@ def _generate_top_three(
         )
     staged_ids = tuple(candidate.id for candidate in candidates)
     for candidate in candidates:
+        check_gather_before_write()
         stage_proposal(program_id, "top_three", candidate, programs_root=programs_root)
     return GenerateProposalResult(
         proposal_type="top_three", staged_ids=staged_ids,
@@ -819,6 +827,7 @@ def _generate_top_three(
 
 
 @app.command("accept")
+@guarded_gather_entry(program="program", root=lambda: PROGRAMS_ROOT, cli=True)
 def accept_proposal_command(
     program: str = typer.Option(..., "--program", help="Program id, e.g. myprogram."),
     type: str = typer.Option(..., "--type", help=f"One of: {', '.join(REVIEW_PROPOSAL_TYPES)}."),
@@ -931,6 +940,7 @@ def _accept_risk(
     except RiskProposalError as error:
         raise typer.BadParameter(str(error)) from error
     updated_risks = tuple(updated_risk if entry.id == candidate.id else entry for entry in risks)
+    check_gather_before_write()
     save_risk_register(program_id, updated_risks, programs_root=programs_root)
     record_adoption(program_id, GoldenWorkflow.RISK_DEPENDENCY_REVIEW, programs_root=programs_root)
     echo_fn(f"Accepted risk proposal {approved.id!r}: risk {updated_risk.id!r} promoted candidate -> strategic.")
@@ -1006,6 +1016,7 @@ def _accept_top_three(
             "at least once before publishing to top_3_now."
         )
     updated_document = replace(document, top_3_now=document.top_3_now + (entry,))
+    check_gather_before_write()
     save_overrides(edition.strip(), updated_document, reports_root=reports_root)
     echo_fn(f"Accepted top-three candidate {approved.id!r}: published to {edition!r}'s top_3_now.")
 
@@ -1049,6 +1060,7 @@ def _accept_dependency_blast_radius(
     updated_dependencies = tuple(
         updated_dependency if item.id == dependency.id else item for item in dependencies
     )
+    check_gather_before_write()
     save_dependencies(program_id, updated_dependencies, programs_root=programs_root)
     echo_fn(f"Accepted blast-radius proposal {approved.id!r}: dependency {updated_dependency.id!r} updated.")
 
@@ -1097,6 +1109,7 @@ def _accept_one(
     org: str | None, project: str | None, area_path: str | None, iteration_path: str | None, reviewed: bool,
     programs_root: Path = PROGRAMS_ROOT,
 ) -> None:
+    require_finished_gather(program_id, programs_root)
     if proposal_type == "risk":
         _accept_risk(program_id, proposal, actor_identity=actor_identity, reviewed=reviewed, programs_root=programs_root)
     else:
@@ -1116,6 +1129,7 @@ def _reject_one(program_id: str, proposal_type: ReviewProposalType, proposal, *,
     stage_proposal(program_id, proposal_type, rejected, programs_root=programs_root)
 
 
+@guarded_gather_entry(program="program_id", root=lambda: PROGRAMS_ROOT)
 def run_review_batch(
     program_id: str,
     proposal_type: ReviewProposalType,
@@ -1382,6 +1396,7 @@ def run_proposal_review_session(
     for proposal in staged:
         echo_fn(_format_proposal(proposal))
         if confirm_fn(f"Accept {proposal_type} proposal {proposal.id!r}?"):
+            require_finished_gather(program_id, programs_root)
             _accept_dispatch(
                 program_id, proposal_type, proposal, actor_identity=actor_identity, echo_fn=echo_fn,
                 programs_root=programs_root,

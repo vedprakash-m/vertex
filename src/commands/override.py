@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import require_finished_gather
 
 import os
 from dataclasses import dataclass
@@ -96,6 +97,7 @@ def run_override(
         programs_root=programs_root,
     )
     resolved = resolve_edition(edition_name, programs_root=programs_root)
+    mark = require_finished_gather(resolved.paths.program_id, programs_root) if resolved is not None else None
     artifact_programs_root = programs_root if resolved is not None else None
     overrides_document = load_overrides(
         edition_name, reports_root=resolved_reports_root, programs_root=artifact_programs_root,
@@ -212,6 +214,8 @@ def run_override(
             or find_program_dir(overrides_path)
         ),
     )
+    if resolved is not None:
+        require_finished_gather(resolved.paths.program_id, programs_root, since=mark)
     saved_path = save_overrides(
         edition_name, updated_document, reports_root=resolved_reports_root, programs_root=artifact_programs_root,
     )

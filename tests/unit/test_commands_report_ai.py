@@ -21,6 +21,80 @@ from src.core.program_reality import FactAssessment, ProgramReality
 from src.core.truth_levels import TruthLevel
 
 
+@pytest.mark.parametrize("carry_forward_prose", [False, True])
+@pytest.mark.parametrize("program_reality", [False, True])
+def test_prompt_consumers_gate_rolling_summaries_but_keep_live_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, carry_forward_prose: bool, program_reality: bool,
+) -> None:
+    context = report_ai._DraftAIContext(
+        program_id="acme", programs_root=tmp_path, workstreams=(),
+        rolling_summaries={"delivery": "Earlier summary text."}, approved_signals=(),
+        drift_patterns=(), dependency_cascades=(), carry_forward_prose=carry_forward_prose,
+        program_reality=Mock() if program_reality else None,
+    )
+    monkeypatch.setattr(report_ai, "_matching_program_workstream_ids", lambda *_args: ("delivery",))
+    monkeypatch.setattr(report_ai, "_feedback_context_lines", lambda *_args, **_kwargs: ("Live feedback.",))
+    monkeypatch.setattr(report_ai, "_signal_context_lines", lambda *_args, **_kwargs: ("Live signal.",))
+    monkeypatch.setattr(report_ai, "build_reality_assessment_summary", lambda *_args, **_kwargs: "live reality")
+    monkeypatch.setattr(report_ai, "reality_context_lines", lambda *_args, **_kwargs: ("Live reality.",))
+    section = report_ai._section_ai_context_lines((), None, context)
+    assert ("Earlier summary text." in "\n".join(section)) is carry_forward_prose
+    assert "Live feedback." in section and "Live signal." in section
+    executive = report_ai._exec_ai_context_lines(None, context)
+    if program_reality:
+        assert executive == ("Live reality.",)
+    else:
+        assert ("Earlier summary text." in "\n".join(executive)) is carry_forward_prose
+        assert "Live feedback." in executive and "Live signal." in executive
+
+
+@pytest.mark.parametrize("carry_forward_prose", [False, True])
+def test_load_draft_ai_context_keeps_edition_prose_setting(tmp_path: Path, carry_forward_prose: bool) -> None:
+    bundle = SimpleNamespace(config=SimpleNamespace(ai=SimpleNamespace(enabled=True), edition=SimpleNamespace(carry_forward_prose=carry_forward_prose)))
+    signal_context = SimpleNamespace(
+        program_id="acme", workstreams=(), reality_assessments=None, program_reality=None,
+        approved_signals=(), drift_patterns=(), dependency_cascades=(), people_directory=(),
+        source_confidence_order=(), as_of=None,
+    )
+    context = report_ai._load_draft_ai_context(
+        edition_name="acme_weekly", bundle=bundle, items=(), as_of=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        previous_snapshot=None, reports_root=tmp_path, signal_context=signal_context,
+    )
+    assert context is not None and context.carry_forward_prose is carry_forward_prose
+
+
+@pytest.mark.parametrize("carry_forward_prose", [False, True])
+def test_ai_section_warning_names_only_enabled_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, carry_forward_prose: bool) -> None:
+    monkeypatch.setattr(report_ai, "get_ai_mode", lambda: AIMode.ACTIVE)
+    monkeypatch.setattr(report_ai, "_report_ai_budget_per_client", lambda _bundle: 1.0)
+    monkeypatch.setattr(report_ai, "_resolve_report_ai_deployments", lambda **kwargs: (kwargs["primary"],))
+    monkeypatch.setattr(report_ai, "load_approved_evidence_by_lane", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(report_ai, "_build_section_evidence_bundle", lambda **_kwargs: None)
+    monkeypatch.setattr(report_ai, "_section_ai_context_lines", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(report_ai, "_program_synthesis_blurb_context_lines", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(report_ai, "_matching_program_workstream_ids", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(report_ai, "_build_workstream_source_footnote", lambda *_args: None)
+    bundle = SimpleNamespace(config=SimpleNamespace(
+        edition=SimpleNamespace(carry_forward_prose=not carry_forward_prose),
+        ai=SimpleNamespace(budget_usd_per_run=1.0, temperature=0.2, exec_summary_deployment="primary",
+                           exec_summary_backup_deployment=None, blurb_deployment="primary", blurb_backup_deployment=None),
+    ), editorial_rules=None)
+    context = SimpleNamespace(program_id="acme", programs_root=tmp_path, approved_signals=(), workstreams=(), carry_forward_prose=carry_forward_prose)
+    section = SimpleNamespace(section_id="delivery", title="Delivery", items=())
+    result = report_ai._synthesize_v2_ai_content(
+        bundle=bundle, edition_name="acme_weekly", issue_number=1, started_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        edition_type=EditionType.DETAILED, items=(), evidence_by_item={}, deltas=None, scorecards=(), scorecard_packets={},
+        overrides_document=None, continuity_chapters=(), current_exec_summary_text="", loaded_exec_summary_text="Authored.",
+        current_workstream_blurbs={}, visible_section_ids={"delivery"}, ai_program_context=None, ai_context=context,
+        create_ai_client=lambda **kwargs: SimpleNamespace(deployment=kwargs["deployment"]),
+        draft_exec_summary_runner=Mock(), generate_workstream_blurb_runner=Mock(return_value=SimpleNamespace(
+            text="Generated.", cited_source_refs=(), prompt_version="v1", ai_confidence=Confidence.HIGH,
+        )), iter_ai_generated_sections=lambda **_kwargs: (section,), relevant_item_deltas=lambda *_args: (),
+    )
+    assert ("rolling summaries" in " ".join(result.warnings)) is carry_forward_prose
+    assert "approved signals" in " ".join(result.warnings)
+
+
 def test_load_guarded_review_evidence_preserves_custom_altitude_inputs(tmp_path: Path) -> None:
     signal = Signal(
         id="custom-signal",
@@ -179,7 +253,7 @@ def test_report_ai_preserves_existing_independent_synthesis_after_cost_error(
         )),
         editorial_rules=None,
     )
-    ai_context = SimpleNamespace(program_id="synthetic", programs_root=tmp_path, approved_signals=(), workstreams=())
+    ai_context = SimpleNamespace(program_id="synthetic", programs_root=tmp_path, approved_signals=(), workstreams=(), carry_forward_prose=False)
     sections = (
         SimpleNamespace(section_id="first", title="First", items=()),
         SimpleNamespace(section_id="second", title="Second", items=()),
@@ -260,6 +334,7 @@ def test_report_ai_uses_fallback_without_confirmed_exec_summary_facts(
         as_of=None,
         reality_assessments=None,
         program_reality=reality,
+        carry_forward_prose=False,
     )
     bundle = SimpleNamespace(
         config=SimpleNamespace(ai=SimpleNamespace(
@@ -345,6 +420,7 @@ def test_report_ai_passes_only_confirmed_items_to_exec_summary_runner(
         as_of=None,
         reality_assessments=None,
         program_reality=reality,
+        carry_forward_prose=False,
     )
     bundle = SimpleNamespace(
         config=SimpleNamespace(ai=SimpleNamespace(
@@ -439,6 +515,7 @@ def test_load_report_signal_context_ignores_unrelated_action_loader_failures(mon
 
     bundle = SimpleNamespace(config=SimpleNamespace(
         ado=SimpleNamespace(date_window_days=7), ai=SimpleNamespace(enabled=True),
+        edition=SimpleNamespace(carry_forward_prose=False),
     ))
     resolved = SimpleNamespace(
         program=SimpleNamespace(id="demo"),
@@ -517,6 +594,7 @@ def test_report_defers_ai_reality_summary_until_draft_context(
     bundle = SimpleNamespace(config=SimpleNamespace(
         ado=SimpleNamespace(date_window_days=7),
         ai=SimpleNamespace(enabled=ai_enabled),
+        edition=SimpleNamespace(carry_forward_prose=False),
     ))
     resolved = SimpleNamespace(
         program=SimpleNamespace(id="demo"),
@@ -620,7 +698,7 @@ def test_draft_context_preserves_injected_precomputed_reality_summary(
     monkeypatch.setattr(report_ai, "get_ai_mode", lambda: mode)
 
     draft = report_ai._load_draft_ai_context(
-        edition_name="demo_weekly", bundle=SimpleNamespace(config=SimpleNamespace(ai=SimpleNamespace(enabled=True))),
+        edition_name="demo_weekly", bundle=SimpleNamespace(config=SimpleNamespace(ai=SimpleNamespace(enabled=True), edition=SimpleNamespace(carry_forward_prose=False))),
         items=(), as_of=datetime(2026, 5, 31, tzinfo=timezone.utc), previous_snapshot=None,
         reports_root=tmp_path / "reports", load_report_signal_context=load_signal_context,
     )

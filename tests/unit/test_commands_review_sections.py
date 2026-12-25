@@ -104,6 +104,35 @@ def test_review_sections_show_requires_seeded_review_status(monkeypatch, repo_ro
     assert result.exit_code == 2
 
 
+def test_review_sections_set_refuses_gather_during_manifest_read(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
+    from src.core.gather_unfinished import begin_gather_mark
+
+    reports, archive = _seed_v2_report_layout(repo_root, tmp_path)
+    programs = tmp_path / "programs"
+    generate_report_draft(
+        edition_name=EDITION_NAME, reports_root=reports, archive_root=archive,
+        programs_root=programs, as_of=datetime(2026, 5, 5, 18, tzinfo=timezone.utc),
+        work_item_loader=lambda _, timestamp: (_sample_items(timestamp), 0), open_browser=False,
+    )
+    for name, root in (("PROGRAMS_ROOT", programs), ("REPORTS_ROOT", reports), ("ARCHIVE_ROOT", archive)):
+        monkeypatch.setattr(review_sections, name, root)
+    path = get_review_status_path(EDITION_NAME, reports, programs_root=programs)
+    before = path.read_bytes()
+    original = review_sections._load_active_manifest_id
+
+    def load(*args, **kwargs):
+        result = original(*args, **kwargs)
+        begin_gather_mark("acme", programs, "one", datetime.now(timezone.utc))
+        return result
+
+    monkeypatch.setattr(review_sections, "_load_active_manifest_id", load)
+    result = runner.invoke(app, ["review-sections", "set", "--edition", EDITION_NAME,
+                                 "--section", "exec_summary", "--state", "sent"])
+    assert result.exit_code == 2
+    assert "Unfinished gather" in result.output
+    assert path.read_bytes() == before
+
+
 def test_review_sections_show_keeps_continuity_chapter_pending_without_delta(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
 

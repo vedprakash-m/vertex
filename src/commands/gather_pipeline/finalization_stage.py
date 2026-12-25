@@ -55,7 +55,7 @@ def compute_and_persist_plane1_changes(
         assumptions = list(project_assumptions(current_facts))
         workstreams = list(project_workstreams(current_facts))
     except (ConfigError, OSError, yaml.YAMLError, KeyError, TypeError, ValueError):
-        return
+        raise
 
     last_seen = load_plane1_last_seen(program_id, programs_root=programs_root)
     plane1_change_run_id = gathered_at.strftime("%Y%m%dT%H%M%SZ")
@@ -97,11 +97,11 @@ def compute_and_persist_plane1_changes(
             programs_root=programs_root,
         )
         if gather_run_id is None:
-            persist_program_fact_snapshot(current_facts, recorded_at=gathered_at, db_root=db_root)
+            persist_program_fact_snapshot(current_facts, recorded_at=gathered_at, db_root=db_root, batch=True)
         else:
             persist_program_fact_snapshot(
                 current_facts, recorded_at=gathered_at, db_root=db_root,
-                gather_run_id=gather_run_id,
+                gather_run_id=gather_run_id, batch=True,
             )
         return
 
@@ -114,10 +114,10 @@ def compute_and_persist_plane1_changes(
         programs_root=programs_root,
     )
     if gather_run_id is None:
-        persist_program_fact_snapshot(current_facts, recorded_at=gathered_at, db_root=db_root)
+        persist_program_fact_snapshot(current_facts, recorded_at=gathered_at, db_root=db_root, batch=True)
     else:
         persist_program_fact_snapshot(
             current_facts, recorded_at=gathered_at, db_root=db_root,
-            gather_run_id=gather_run_id,
+            gather_run_id=gather_run_id, batch=True,
         )
     write_plane1_last_seen(program_id, current_snapshot, programs_root=programs_root)

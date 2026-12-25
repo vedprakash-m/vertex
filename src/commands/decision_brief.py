@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import guard_edition, require_finished_gather
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -167,6 +168,7 @@ def generate_decision_brief(
     resolved_programs_root, resolved_reports_root, _ = _resolve_decision_brief_workspace(
         programs_root, reports_root, archive_root,
     )
+    guard_edition(edition_name, resolved_programs_root)
 
     bundle = load_bundle(
         edition_name,
@@ -180,6 +182,7 @@ def generate_decision_brief(
         archive_root=archive_root,
         programs_root=programs_root,
     )
+    mark = require_finished_gather(resolved_program_id, resolved_programs_root)
 
     if ai:
         brief = _enrich_with_ai(
@@ -190,6 +193,7 @@ def generate_decision_brief(
 
     html = _render_decision_brief_html(brief=brief, edition_name=edition_name)
     assert_bundle_rendered_artifacts_clean({"decision_brief": html}, bundle)
+    require_finished_gather(resolved_program_id, resolved_programs_root, since=mark)
     target_path = _write_output_text(
         get_program_output_dir(edition_name, programs_root=resolved_programs_root) / "review" / "decision_brief.html",
         html,

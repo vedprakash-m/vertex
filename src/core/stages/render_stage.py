@@ -193,7 +193,7 @@ class RenderStage:
                 )
             ),
             reports_root=ctx.reports_root,
-            programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None, persist=not ctx.dry_run,
+            programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None, persist=False,
         )
 
         render_exec_summary_text = ctx.render_exec_summary_text

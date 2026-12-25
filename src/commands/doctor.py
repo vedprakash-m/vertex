@@ -19,6 +19,8 @@ from src.commands.metric import _build_metric_rollout_status, _build_program_met
 from src.commands import watch as watch_command
 from src.commands.context_refresh import exchange_doctor_advisory
 from src.commands.doctor_checks.output import build_doctor_payload, doctor_tip, render_doctor_output
+from src.commands.doctor_checks import doctor_command_roots as _doctor_command_roots
+from src.core.gather_unfinished import warn_edition
 from src.commands.doctor_checks.chart_checks import run_charts_doctor as _run_charts_doctor
 from src.commands.doctor_checks.nudge_checks import run_nudge_doctor as _run_nudge_doctor
 from src.commands.doctor_checks.sharepoint_checks import run_sharepoint_doctor as _run_sharepoint_doctor
@@ -285,20 +287,9 @@ def doctor_command(
     rev_program: str | None = typer.Option(None, "--rev-program", help="Program ID for --rev-health (defaults to the resolved edition's program)."),
     format: str = typer.Option("human", "--format", help="Output format: human, json, or csv."),
 ) -> None:
-    default_reports_root = REPO_ROOT / "reports"
-    default_programs_root = REPO_ROOT / "programs"
-    effective_programs_root = PROGRAMS_ROOT
-    if REPORTS_ROOT != default_reports_root and PROGRAMS_ROOT == default_programs_root:
-        effective_programs_root = REPORTS_ROOT.parent / "programs"
-    effective_reports_root = (
-        REPORTS_ROOT if REPORTS_ROOT != default_reports_root else effective_programs_root.parent / "reports"
-    )
-    effective_archive_root = (
-        ARCHIVE_ROOT if ARCHIVE_ROOT != REPO_ROOT / "archive" else effective_programs_root.parent / "archive"
-    )
-    effective_editions_root = (
-        EDITIONS_ROOT if EDITIONS_ROOT != REPO_ROOT / "editions" else effective_programs_root.parent / "editions"
-    )
+    effective_programs_root, effective_reports_root, effective_archive_root, effective_editions_root = _doctor_command_roots()
+    if edition is not None and (warning := warn_edition(edition, effective_programs_root)):
+        typer.echo(warning, err=True)
 
     if rev_health:
         _run_rev_health(
@@ -357,6 +348,8 @@ def doctor_command(
                 _raise_if_unsafe_doctor_yaml(error, mode="metric-binding" if metric_bindings else "operator-gates")
             raise
         if _ed_paths is not None:
+            if edition is None and (warning := warn_edition(_ed_paths.edition_id, effective_programs_root)):
+                typer.echo(warning, err=True)
             _doctor_banner = _surface_alert_banner(_ed_paths.program_id, programs_root=effective_programs_root)
             if _doctor_banner is not None:
                 typer.echo(_doctor_banner, err=True)

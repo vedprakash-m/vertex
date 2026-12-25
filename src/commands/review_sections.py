@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import guard_edition, require_finished_gather
 
 import csv
 from dataclasses import dataclass
@@ -162,6 +163,7 @@ def set_review_section_command(
     choice: Annotated[str | None, typer.Option("--choice", help="JSON record of the owner choice in chat.")] = None,
 ) -> None:
     try:
+        mark = guard_edition(edition, PROGRAMS_ROOT)
         resolved_issue, review_status, review_settings, resolved_reports_root, programs_root = _load_review_context(edition, issue)
         owner_choice = None
         manifest_id = None if ReviewState.from_string(state) == ReviewState.PENDING else _load_active_manifest_id(edition, resolved_issue, programs_root=programs_root)
@@ -183,7 +185,14 @@ def set_review_section_command(
         )
         if owner_choice is not None:
             updated_status = replace(updated_status, sections=tuple(replace(item, owner_choice=owner_choice) if item.section_id == section else item for item in updated_status.sections))
+        if mark is not None and programs_root is not None:
+            require_finished_gather(mark.program_id, programs_root, since=mark)
         save_review_status(edition, updated_status, reports_root=resolved_reports_root, programs_root=programs_root)
+    except ConfigError as error:
+        if "gather" not in str(error).lower():
+            raise
+        typer.echo(str(error))
+        raise typer.Exit(code=2)
     except (typer.BadParameter, ConfirmError) as error:
         typer.echo(str(error))
         raise typer.Exit(code=2)
@@ -265,6 +274,7 @@ def export_review_section(
         reports_root,
         archive_root,
     )
+    mark = guard_edition(edition_name, programs_root)
     normalized_section_id = section_id.strip()
     if not normalized_section_id.startswith("ws:"):
         raise typer.BadParameter("review-sections export only supports workstream section ids, for example ws:deployment_readiness.")
@@ -321,6 +331,8 @@ def export_review_section(
         {"review_section_html": html},
         review_data.bundle,
     )
+    if mark is not None:
+        require_finished_gather(mark.program_id, programs_root, since=mark)
     target_path = _write_section_export_html(
         get_program_output_dir(edition_name, programs_root=programs_root) / "review" / "sections" / f"issue_{review_data.issue_number:03d}.{_sanitize_section_filename_component(selected_section.section_id)}.html",
         html,

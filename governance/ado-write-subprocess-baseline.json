@@ -182,5 +182,9 @@
   "src/m365/agency_bridge.py:_terminate_process_tree:subprocess.run:1": [
     "['taskkill', '/PID', str(pid), '/T', '/F']",
     "30878fd164319c37fb7f778c1c1fe84bd01e7a370ce23d43fe241684a2fe0e08"
+  ],
+  "src/m365/workiq_direct.py:_launch:subprocess.Popen:1": [
+    "['agency', 'mcp', 'workiq', '--transport', 'stdio']",
+    "1eced066c91c101fed090330275089b2a0a28d3f2c0cf9102232676f81e41733"
   ]
 }

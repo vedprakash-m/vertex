@@ -30,8 +30,8 @@ def test_load_dependency_program_items_reads_configured_area_paths_and_ids() -> 
             signal_sources=WorkstreamSignalSources(
                 dependency_ado_queries=(
                     DependencyADOQuery(
-                        label="OneDeploy stager",
-                        area_path="One\\Azure Compute\\OneDeploy\\Stager",
+                        label="AcmeStage stager",
+                        area_path="Acme\\Fleet Compute\\AcmeStage\\Stager",
                         resolution_path="cross_org_onedeploy",
                     ),
                     DependencyADOQuery(
@@ -63,9 +63,9 @@ def test_load_dependency_program_items_reads_configured_area_paths_and_ids() -> 
                     "fields": {
                         "System.Id": 1001,
                         "System.WorkItemType": "Feature",
-                        "System.Title": "OneDeploy staging blocker",
+                        "System.Title": "AcmeStage staging blocker",
                         "System.State": "Active",
-                        "System.AreaPath": "One\\Azure Compute\\OneDeploy\\Stager",
+                        "System.AreaPath": "Acme\\Fleet Compute\\AcmeStage\\Stager",
                         "System.IterationPath": "One\\FY26\\Q4",
                         "System.AssignedTo": {"displayName": "Owner", "uniqueName": "owner@example.com"},
                         "System.ChangedDate": "2026-05-08T10:00:00+00:00",
@@ -120,11 +120,11 @@ def test_load_dependency_program_items_reads_configured_area_paths_and_ids() -> 
 
     assert ado_calls == 3
     assert [(group.label, [item.id for item in group.items]) for group in groups] == [
-        ("OneDeploy stager", [1001]),
+        ("AcmeStage stager", [1001]),
         ("EXAMPLETEAM gap owners", [9001]),
     ]
     assert groups[0].items[0].custom_fields["changed_date"] == "2026-05-08T10:00:00+00:00"
-    assert "startswith(Area/AreaPath, 'One\\Azure Compute\\OneDeploy\\Stager')" in str(captured_calls[0][1])
+    assert "startswith(Area/AreaPath, 'Acme\\Fleet Compute\\AcmeStage\\Stager')" in str(captured_calls[0][1])
     assert "ChangedDate ge 2026-04-26T08:00:00Z" in str(captured_calls[0][1])
 
 
@@ -132,11 +132,11 @@ def test_build_dependency_signals_records_frozen_query_state_history() -> None:
     dependency_item = WorkItem(
         id=4321,
         type="Feature",
-        title="OneDeploy staging blocked",
+        title="AcmeStage staging blocked",
         state="Active",
         assigned_to="Taylor",
         assigned_to_email="taylor@example.com",
-        area_path="One\\Azure Compute\\OneDeploy\\Stager",
+        area_path="Acme\\Fleet Compute\\AcmeStage\\Stager",
         iteration_path="One\\Sprint 24",
         target_date=date(2026, 5, 20),
         risk_level=RiskLevel.HIGH,
@@ -148,7 +148,7 @@ def test_build_dependency_signals_records_frozen_query_state_history() -> None:
     )
     group = dependency_stage._DependencyQueryItems(
         workstream_id="acme",
-        label="OneDeploy stager",
+        label="AcmeStage stager",
         resolution_path="cross_org_onedeploy",
         items=(dependency_item,),
     )
@@ -171,11 +171,11 @@ def test_build_dependency_signals_records_frozen_query_state_history() -> None:
         )
         previous_state = dict(state_sink)
 
-    query_state = state_sink["ado-dependency:acme:OneDeploy stager"]
+    query_state = state_sink["ado-dependency:acme:AcmeStage stager"]
     assert query_state["last_cycle_succeeded"] is True
     assert query_state["row_count"] == 1
     assert query_state["signal_count"] == 1
-    assert query_state["dependency_label"] == "OneDeploy stager"
+    assert query_state["dependency_label"] == "AcmeStage stager"
     assert query_state["resolution_path"] == "cross_org_onedeploy"
     assert query_state["data_freshness_ok"] is True
     assert query_state["value_last_4"] == [1.0, 1.0, 1.0, 1.0]

@@ -41,6 +41,18 @@ class WorkIQQueryPlan:
     structured_window_end: date | None = None
     structured_result_limit: int | None = None
     bypass_ask_cache: bool = False
+    direct_terms: tuple[str, ...] = ()
+    native_id: str | None = None
+
+
+def direct_workiq_lane(query_name: str) -> str | None:
+    name = query_name.split(":", 1)[0]
+    return name if name in {"meeting_series", "subject_filter", "feedback_search", "newsletter_search"} else None
+
+
+def direct_workiq_terms(plan: WorkIQQueryPlan, workstream: Workstream | None) -> tuple[str, ...]:
+    terms = plan.direct_terms or plan.discovery_terms or ((workstream.name, *workstream.aliases) if workstream else ())
+    return tuple(dict.fromkeys(term for term in terms if isinstance(term, str) and term.strip()))
 
 
 def dedupe_workiq_signals(signals: tuple[Signal, ...]) -> tuple[Signal, ...]:

@@ -22,10 +22,10 @@ def test_signal_schema_accepts_journal_signal_record(repo_root: Path) -> None:
             program_id="acme",
             workstream_id="deployment_readiness",
             entity_refs=("WI:12345", "P:example_owner"),
-            text="Priya: UD chunking fix delayed to June 15",
+            text="Rowan: UD chunking fix delayed to June 15",
             raw_ref="msg:AAMkAD",
             confidence=Confidence.MEDIUM,
-            metadata={"source_type": "email", "message_id": "AAMkAD", "sender_alias": "priya"},
+            metadata={"source_type": "email", "message_id": "AAMkAD", "sender_alias": "rowan"},
             thread_id=None,
         )
     )

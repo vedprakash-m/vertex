@@ -1419,7 +1419,7 @@ def test_generate_triage_report_surfaces_decisions(repo_root: Path, tmp_path: Pa
 def test_generate_triage_report_adds_raci_hint_for_chronic_high_dimension(repo_root: Path, tmp_path: Path) -> None:
     reports_root, archive_root, programs_root = _seed_v2_triage_layout(repo_root, tmp_path)
     as_of = datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc)
-    _set_triage_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
+    _set_triage_workstream_accountable(programs_root, workstream_id="acme", accountable="rowan")
     _seed_triage_high_override(programs_root, issue_number=78, dimension_name="Deployment Velocity")
     _seed_triage_chronic_high_history(programs_root, edition_name="acme_weekly", dimension_name="Deployment Velocity")
 
@@ -1434,7 +1434,7 @@ def test_generate_triage_report_adds_raci_hint_for_chronic_high_dimension(repo_r
     )
 
     assert any("Chronic High dimension Deployment Velocity" in line for line in artifacts.report.needs_attention)
-    assert any("Escalate to: priya" in line for line in artifacts.report.needs_attention)
+    assert any("Escalate to: rowan" in line for line in artifacts.report.needs_attention)
 
 
 def test_generate_triage_report_skips_raci_hint_when_absent(repo_root: Path, tmp_path: Path) -> None:
@@ -1518,7 +1518,7 @@ def test_generate_triage_report_skips_nudged_item_after_response(repo_root: Path
             work_item_id=1001,
             comment_id=3,
             created_by="Example Owner",
-            created_by_email="priya@example.com",
+            created_by_email="rowan@example.com",
             created_date=datetime(2026, 5, 18, 9, 0, tzinfo=timezone.utc),
             text="Updated rollout status and next steps.",
         )

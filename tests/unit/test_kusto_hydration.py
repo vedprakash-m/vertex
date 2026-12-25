@@ -551,20 +551,14 @@ def test_kusto_hydration_types_cancelled_futures(
         last_seen_at=datetime(2026, 5, 24, tzinfo=timezone.utc),
     )
 
-    class CancelledFuture:
-        def result(self, timeout):
-            del timeout
-            raise concurrent.futures.CancelledError()
-
-        def cancel(self):
-            return True
-
     class CancelledPool:
         def __init__(self, **_kwargs):
             pass
 
         def submit(self, *_args, **_kwargs):
-            return CancelledFuture()
+            future = concurrent.futures.Future()
+            future.cancel()
+            return future
 
         def shutdown(self, **_kwargs):
             return None

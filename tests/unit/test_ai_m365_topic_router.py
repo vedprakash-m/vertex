@@ -494,7 +494,7 @@ def test_ai_m365_topic_router_skips_ai_when_high_confidence_comes_from_responsib
             id="contoso",
             name="Device delivery",
             area_paths=("Example\\Contoso\\Contoso\\Networking",),
-            responsible_owners=("priya",),
+            responsible_owners=("rowan",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("pilot readiness",)),
         ),
     )
@@ -502,7 +502,7 @@ def test_ai_m365_topic_router_skips_ai_when_high_confidence_comes_from_responsib
     decision = router.route_artifact(
         display_name="Pilot readiness thread",
         subject_or_title="Contoso networking unblock",
-        participant_aliases=("priya",),
+        participant_aliases=("rowan",),
         sample_text="Example\\Contoso\\Contoso\\Networking remains blocked on pilot readiness sign-off.",
         workstream_profiles=workstreams,
     )

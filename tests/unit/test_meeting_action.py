@@ -23,8 +23,8 @@ def _work_item(item_id: int, *, state: str = "Active") -> WorkItem:
         type="Task",
         title=f"Item {item_id}",
         state=state,
-        assigned_to="Priya",
-        assigned_to_email="priya@example.com",
+        assigned_to="Rowan",
+        assigned_to_email="rowan@example.com",
         area_path="One\\Demo",
         iteration_path="Sprint 1",
         target_date=None,
@@ -125,7 +125,7 @@ def test_owner_omission_is_null_not_sender_or_unknown_fallback() -> None:
 
 
 def test_duplicate_marker_keys_are_malformed_and_left_for_residual_extraction() -> None:
-    text = "Action: Ship the doc | owner=alex | owner=priya"
+    text = "Action: Ship the doc | owner=alex | owner=rowan"
 
     assert extract_deterministic_meeting_actions(
         program_id="samplealpha",
@@ -173,7 +173,7 @@ def test_merge_drops_llm_duplicate_of_deterministic() -> None:
 
 def test_merge_treats_different_owners_as_distinct() -> None:
     deterministic = (_action(method="deterministic", commitment="Ship the doc", owner="alex"),)
-    llm = (_action(method="llm", commitment="Ship the doc", owner="priya", suffix="2"),)
+    llm = (_action(method="llm", commitment="Ship the doc", owner="rowan", suffix="2"),)
     result = merge_meeting_actions(deterministic, llm)
     assert len(result.actions) == 2
 

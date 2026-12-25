@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import guard_edition, require_finished_gather
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -24,7 +25,7 @@ from src.core.models import Confidence, ReviewStatus
 from src.core.section_proposal_store import append_proposal, build_section_revision_proposal_id, get_proposals_path, supersede_pending_proposals
 from src.core.models_v2 import SectionRevisionProposal, SectionRevisionStatus
 from src.core.pipeline import run_pipeline
-from src.core.exceptions import StateError
+from src.core.exceptions import ConfigError, StateError
 from src.core.signal_review import signal_is_approved_for_evidence
 from src.core.stages.compute_stage import ComputeStage
 from src.core.stages.fetch_stage import FetchStage
@@ -61,6 +62,7 @@ def generate_section_revision_proposals(
     draft_exec_summary_runner: Callable[..., ExecSummaryDraft | None] | None = None,
     generate_workstream_blurb_runner: Callable[..., WorkstreamBlurb | None] | None = None,
 ) -> ProposalArtifacts:
+    guard_edition(edition_name, programs_root or PROGRAMS_ROOT)
     request_ctx = report_command_helpers._build_stage_request_context(
         edition_name=edition_name,
         issue_number=None,
@@ -101,6 +103,7 @@ def generate_section_revision_proposals(
         raise RuntimeError("Proposal generation requires resolved report context through NarrativeStage.")
 
     program_id = ctx.resolved_v2.program.id if ctx.resolved_v2 is not None else ctx.bundle.config.program_id
+    mark = require_finished_gather(program_id, ctx.programs_root)
     signal_store = build_signal_store_for_program_id(program_id, programs_root=ctx.programs_root)
     journal_signals = signal_store.read(program_id, end=ctx.data_as_of)
     review_states = signal_store.read_reviews(program_id)
@@ -286,6 +289,7 @@ def generate_section_revision_proposals(
         warnings.append(f"Superseded {len(superseded)} pending proposal(s) before writing new proposals.")
     proposals_path: Path | None = None
     for proposal in proposals:
+        require_finished_gather(program_id, ctx.programs_root, since=mark)
         proposals_path = append_proposal(
             proposal,
             program_id,
@@ -308,6 +312,11 @@ def propose_command(
     offline: bool = typer.Option(False, "--offline/--no-offline", help="Use cached snapshot instead of live ADO fetch."),
     steering: str = typer.Option(None, "--steering", help="PM strategic theme to apply as narrative emphasis (recorded as a ProgramEvent for provenance)."),
 ) -> None:
+    try:
+        guard_edition(edition, PROGRAMS_ROOT)
+    except ConfigError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=2) from error
     try:
         artifacts = generate_section_revision_proposals(
             edition_name=edition,

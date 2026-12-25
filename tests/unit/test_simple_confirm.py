@@ -756,7 +756,7 @@ def test_ready_cli_and_candidate_branches(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("src.commands.confirm._build_confirmed_eml_bytes", lambda *args, **kwargs: b"eml")
     monkeypatch.setattr("src.commands.confirm_stages.confirmation_candidate.load_draft_manifest", lambda *args, **kwargs: {})
     monkeypatch.setattr("src.commands.confirm_stages.confirmation_candidate.get_program_output_dir", lambda *args, **kwargs: tmp_path)
-    artifacts = (None, None, {}, SimpleNamespace(metadata={}), "<html>text</html>", "text", report)
+    artifacts = (None, (), {}, SimpleNamespace(metadata={}), "<html>text</html>", "text", report)
     prepared = prepare_confirmation_candidate("synthetic", 1, SimpleNamespace(config={}), {}, None, artifacts, (gate,), {"QG-2": "EDITORIAL_WARNING"}, (), tmp_path, write=False)
     assert prepared["html_bytes"].startswith(b"<p")
     assert b"Publication exception:" in prepared["md_bytes"]

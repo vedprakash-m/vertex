@@ -206,7 +206,8 @@ def test_render_stage_review_artifacts_keep_selected_or_flat_context(
     with pytest.raises(RuntimeError, match="Completed review boundary"):
         render_stage.RenderStage().execute(ctx)
     assert path_reader.call_args.kwargs.get("programs_root") == selected
-    assert load_review_status("fixture_weekly", reports, programs_root=selected).issue_number == 7
+    status = load_review_status("fixture_weekly", reports, programs_root=selected)
+    assert (status.issue_number if status is not None else None) == (7 if existing else None)
     if program_backed:
         assert get_review_status_path("fixture_weekly", reports).read_bytes() == decoy
 

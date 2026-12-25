@@ -367,12 +367,12 @@ class TestParseLLMRevPayload:
         assert claims[0].material is True
 
     def test_ownership_changed_emitted(self) -> None:
-        text = "Priya will now own the Gen9 bringup coordination going forward."
-        excerpt = "Priya will now own the Gen9 bringup coordination"
+        text = "Rowan will now own the Gen9 bringup coordination going forward."
+        excerpt = "Rowan will now own the Gen9 bringup coordination"
         payload = {
             "events": [{
                 "event_type": "ownership.changed",
-                "payload": {"area": "Gen9 bringup", "new_owner": "Priya"},
+                "payload": {"area": "Gen9 bringup", "new_owner": "Rowan"},
                 "excerpt": excerpt,
                 "excerpt_start": text.index(excerpt),
                 "extraction_confidence": 0.9,
@@ -617,12 +617,12 @@ class TestLLMRevExtractor:
         assert any(c.event_type == "deployment.completed" for c in result.value)
 
     def test_llm_adds_ownership_fact_missed_by_deterministic(self, tmp_path: Path) -> None:
-        text = "Priya will now own the Gen9 bringup coordination going forward."
-        own_excerpt = "Priya will now own the Gen9 bringup coordination"
+        text = "Rowan will now own the Gen9 bringup coordination going forward."
+        own_excerpt = "Rowan will now own the Gen9 bringup coordination"
         llm_response = {
             "events": [{
                 "event_type": "ownership.changed",
-                "payload": {"area": "Gen9 bringup", "new_owner": "Priya"},
+                "payload": {"area": "Gen9 bringup", "new_owner": "Rowan"},
                 "excerpt": own_excerpt,
                 "excerpt_start": text.index(own_excerpt),
                 "extraction_confidence": 0.9,

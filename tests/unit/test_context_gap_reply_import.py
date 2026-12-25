@@ -1112,7 +1112,7 @@ def test_list_pending_replies_finds_eml_files(tmp_path: Path) -> None:
     directory = replies_dir("acme", programs_root=programs_root)
     directory.mkdir(parents=True)
     _write_reply_eml(directory / "reply1.eml", from_addr="alex@example.com", subject="Re: gap", body="answer")
-    _write_reply_eml(directory / "reply2.eml", from_addr="priya@example.com", subject="Re: gap", body="answer 2")
+    _write_reply_eml(directory / "reply2.eml", from_addr="rowan@example.com", subject="Re: gap", body="answer 2")
 
     found = list_pending_replies("acme", programs_root=programs_root)
     assert len(found) == 2
@@ -1154,7 +1154,7 @@ def test_parse_reply_eml_isolates_new_content_above_on_wrote_marker(tmp_path: Pa
         "On Mon, Jul 1, 2026 at 9:00 AM Vertex <vertex@example.com> wrote:\n"
         "> Why does this workstream exist?\n"
     )
-    _write_reply_eml(path, from_addr="priya@example.com", subject="Re: gap", body=body)
+    _write_reply_eml(path, from_addr="rowan@example.com", subject="Re: gap", body=body)
 
     parsed = parse_reply_eml(path)
     assert "The answer is Y." in parsed.body_text

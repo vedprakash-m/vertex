@@ -681,7 +681,7 @@ def merge_narratives(
         content = path.read_text(encoding="utf-8")
         if _has_removed_marker(content):
             continue
-        if preserve_authored and not _is_scaffold_only_content(content, carry_forward_prose=False):
+        if not _is_scaffold_only_content(content, carry_forward_prose=False):
             continue
         _write_markdown(path, f"{REMOVED_SECTION_MARKER}\n\n{content}")
 

@@ -81,7 +81,7 @@ def test_extract_claims_from_confirmed_narratives_prefers_explicit_at_alias_owne
         issue_number=77,
         claim_date=date(2026, 5, 10),
         narratives={
-            "exec_summary.md": "@priya will deliver WI:1001 by June 15.",
+            "exec_summary.md": "@rowan will deliver WI:1001 by June 15.",
         },
         items=(
             _sample_item(1001, target_date=date(2026, 6, 15)),
@@ -89,7 +89,7 @@ def test_extract_claims_from_confirmed_narratives_prefers_explicit_at_alias_owne
     )
 
     assert len(result.claims) == 1
-    assert result.claims[0].owner_alias == "priya"
+    assert result.claims[0].owner_alias == "rowan"
 
 
 def test_extract_claims_from_confirmed_narratives_supports_plain_owner_phrase() -> None:
@@ -99,7 +99,7 @@ def test_extract_claims_from_confirmed_narratives_supports_plain_owner_phrase() 
         issue_number=77,
         claim_date=date(2026, 5, 10),
         narratives={
-            "exec_summary.md": "Owner Priya will deliver WI:1001 by June 15.",
+            "exec_summary.md": "Owner Rowan will deliver WI:1001 by June 15.",
         },
         items=(
             _sample_item(1001, target_date=date(2026, 6, 15)),
@@ -107,7 +107,7 @@ def test_extract_claims_from_confirmed_narratives_supports_plain_owner_phrase() 
     )
 
     assert len(result.claims) == 1
-    assert result.claims[0].owner_alias == "priya"
+    assert result.claims[0].owner_alias == "rowan"
 
 
 def test_extract_claims_from_confirmed_narratives_supports_owner_colon_phrase() -> None:
@@ -117,7 +117,7 @@ def test_extract_claims_from_confirmed_narratives_supports_owner_colon_phrase() 
         issue_number=77,
         claim_date=date(2026, 5, 10),
         narratives={
-            "exec_summary.md": "Owner: Priya will deliver WI:1001 by June 15.",
+            "exec_summary.md": "Owner: Rowan will deliver WI:1001 by June 15.",
         },
         items=(
             _sample_item(1001, target_date=date(2026, 6, 15)),
@@ -125,7 +125,7 @@ def test_extract_claims_from_confirmed_narratives_supports_owner_colon_phrase() 
     )
 
     assert len(result.claims) == 1
-    assert result.claims[0].owner_alias == "priya"
+    assert result.claims[0].owner_alias == "rowan"
 
 def test_record_confirmed_claims_skips_duplicates_and_flags_stale_claims(tmp_path) -> None:
     programs_root = tmp_path / "programs"

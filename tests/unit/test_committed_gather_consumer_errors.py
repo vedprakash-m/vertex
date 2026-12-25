@@ -22,6 +22,9 @@ def _invalid_manifest(*args, **kwargs):
 def test_gather_invalid_prior_evidence_releases_lease_before_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, selector: str,
 ) -> None:
+    from tests.support.gather_config_fixture import seed_gather_program
+
+    seed_gather_program(tmp_path)
     program, workstreams = _fixture_program()
     monkeypatch.setattr(gather, "_load_program_context", lambda *args, **kwargs: (program, workstreams))
     monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *args, **kwargs: (14, 30))

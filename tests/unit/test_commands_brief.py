@@ -624,6 +624,23 @@ def test_brief_command_dry_run_renders_without_writing_artifact(monkeypatch, tmp
     assert not any((tmp_path / "programs" / "acme" / "publications").rglob("brief_*.txt"))
 
 
+def test_unfinished_gather_leaves_brief_on_stdout_only(monkeypatch, tmp_path: Path) -> None:
+    from src.core.gather_unfinished import begin_gather_mark
+
+    programs = tmp_path / "programs"
+    _seed_brief_workspace(programs, "acme")
+    monkeypatch.setattr("src.commands.brief.PROGRAMS_ROOT", programs)
+    monkeypatch.setattr(cli, "_stdout_supports_interactive_catchup", lambda: False)
+    begin_gather_mark("acme", programs, "one", datetime.now(timezone.utc))
+
+    result = runner.invoke(cli.app, ["brief", "--program", "acme"])
+    assert result.exit_code == 0
+    assert "Unfinished gather" in result.stderr
+    assert "Morning Brief - acme" in result.stdout
+    assert "Saved brief:" not in result.stdout
+    assert not list(programs.rglob("brief_*.txt"))
+
+
 def test_build_brief_surfaces_catchup_truncation_note(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     _seed_brief_workspace(programs_root, "acme")
@@ -1001,7 +1018,7 @@ def test_brief_command_approve_decision_ask_escalation_applies_and_renders_updat
             text="Need LT escalation on WI:1201 rollout sequencing.",
             entity_refs=("WI:1201",),
             ask_date=date(2026, 4, 20),
-            owner_alias="priya",
+            owner_alias="rowan",
         ),
         programs_root=programs_root,
     )
@@ -1063,7 +1080,7 @@ def test_brief_escalation_actual_workspace_handoffs(tmp_path: Path, route: str) 
             DecisionAsk(
                 id="d-3", program_id="acme", edition_id="acme_weekly", issue_number=77,
                 text="Selected-only rollout sequencing" if home == selected else "DECOY rollout sequencing",
-                entity_refs=("WI:1201",), ask_date=date(2026, 4, 20), owner_alias="priya",
+                entity_refs=("WI:1201",), ask_date=date(2026, 4, 20), owner_alias="rowan",
             ),
             programs_root=home / "programs",
         )
@@ -1129,7 +1146,7 @@ if route == "explicit":
         edition_name="acme_weekly", decision_ask_id="d-3", reports_root=selected / "reports",
     )
     assert "Selected-only" in repr(plan.artifacts.previews)
-    assert plan.artifacts.previews[0].recipients == ("priya@example.com",)
+    assert plan.artifacts.previews[0].recipients == ("rowan@example.com",)
 elif route == "cli":
     from cli import app
     app()
@@ -1149,7 +1166,7 @@ else:
     print("\\n".join(output))
     if route != "apply":
         assert "Decision Ask: d-3" in "\\n".join(output)
-        assert "priya@example.com" in "\\n".join(output)
+        assert "rowan@example.com" in "\\n".join(output)
 """.replace("ROUTE", repr(route)).replace("SELECTED", repr(str(selected)))
     result = subprocess.run(
         [sys.executable, "-c", code, "--no-catchup", "brief", "--program", "acme",
@@ -1476,7 +1493,7 @@ def _set_brief_workstream_accountable(programs_root: Path) -> None:
         if not isinstance(entry, dict) or entry.get("id") not in {"acme", "deployment_readiness"}:
             continue
         entry["raci"] = {
-            "accountable": "priya",
+            "accountable": "rowan",
             "responsible": [],
             "consulted": [],
             "informed": [],
@@ -1492,8 +1509,8 @@ def _seed_brief_people_entry(knowledge_root: Path) -> None:
     assert isinstance(people, list)
     people.append(
         {
-            "alias": "priya",
-            "email": "priya@example.com",
+            "alias": "rowan",
+            "email": "rowan@example.com",
             "display_name": "Example Owner",
         }
     )

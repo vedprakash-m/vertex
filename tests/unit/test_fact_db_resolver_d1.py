@@ -103,8 +103,10 @@ def _run_finalization_capturing_db_roots(
         recorded_at: datetime,
         db_root: Path | None = None,
         gather_run_id: str | None = None,
+        batch: bool = False,
     ) -> None:
         captured["persist_db_root"] = db_root
+        assert batch
 
     compute_and_persist_plane1_changes(
         program_id,

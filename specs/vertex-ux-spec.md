@@ -9,6 +9,7 @@
 
 - Last updated: 2026-12-24 - Show checked fact citations in the exchange operator review, without reader-visible markers (§12.1).
 - Last updated: 2026-12-24 - Show reasons, counts and limit advice on gather's WorkIQ receipt lines (§12.6.4).
+- Last updated: 2026-12-24 - Show direct WorkIQ route and page counts and distinguish not-read lanes (§12.6.4).
 - Last updated: 2026-12-24 - Document the gather warning and exit status when the vitality side step is unavailable (§12.12).
 - Last updated: 2026-12-24 - Note source-time warnings and declared-window change figures for declared Kusto evidence (§3.13).
 - Last updated: 2026-12-24 - Describe WorkIQ step receipts and no-usable-record output from gather (§12.6.4).
@@ -332,7 +333,7 @@ The banner answers "Is this program healthy?" in ≤10 seconds.
 - **Forecast:** 13px, `color: #111827` — optional ETA forecast summary
 - **Leadership ask:** 14px/700, `color: #374151`
 - **Read time:** 12px, `color: #4B5563`
-- **Risk register:** When the draft banner shows a risk register summary, it names the owner of the highest-ranked active risk by directory name, then alias, then `Unknown`.
+- **Risk register:** When the draft banner shows a risk register summary, it names the owner of the highest-ranked active risk by directory name, then alias, then `Unknown`. Confirmation reuses the draft's rendered line, truth flags and any render warning; old or malformed drafts keep their prior page, with an operator warning for malformed types through successful confirmation. Unknown truth levels are absent. The wording check scans the same original line on draft and confirmed pages. Only HTML escapes the line and warning; Markdown and plain email retain raw text with line breaks flattened to spaces. The verdict, ratings and gates do not use that presentation.
 
 **Counter tiles:** Four 72px-wide tiles for High/Medium/Low/Done counts.
 
@@ -1534,6 +1535,10 @@ Catchup retains distinct WorkIQ quarantine and unusable-response diagnostics as 
 
 When the existing query-plan budget prevents a plan from starting, gather reports optional WorkIQ degradation and watch/catchup retain a distinct pending notice that a plan was not attempted (RELO-W3.3n). Valid partial results remain available, and notices do not expose plan names or source contents. Gather reports receipts for budgeted follow-on WorkIQ steps as finished, failed or not started, including evidence extraction when requested; unknown search counts are not shown as zero. Each receipt line shows its status and search, then any reason, received, kept and discarded counts with discard reasons, and missing transcripts; a step stopped by a limit says call limit or time limit and to retry in the next gather. A prose-only reply is reported as no usable record. Prefetch does not currently apply this particular budget.
 
+Direct mail and calendar receipts show `route=direct_fetch` and `pages` when known. A failed direct start says the moved lanes were `not_read`; a failed later page is incomplete even when earlier records were admitted. Provider cursors and error text are never shown.
+
+Term searches show `coverage=candidate_only`, including successful searches with zero candidates; a page or call limit shows `stopped_by_limit` separately from failure. Startup failure says `never_started`; process death after startup says `death_mid_run`. Failed, limited and interrupted reads degrade the WorkIQ channel outcome.
+
 Malformed WorkIQ snapshot payload shapes produce a generic warning and use the existing live fallback rather than appearing as an empty result or crashing (RELO-W3.3o). Valid empty snapshots remain usable; this does not establish source completeness or repair stored snapshots.
 
 An inconsistent prefetch snapshot identity or content address produces a generic warning instead of serving the mismatched payload (RELO-W3.3p). WorkIQ uses its existing live fallback. A mismatched manifest uses schedule-health's existing missing/info status with an explanation that the snapshot may be invalid; freshness does not certify payload integrity.
@@ -1807,7 +1812,7 @@ Full taxonomy, per-command flag reference, and rationale for the remaining `vert
 
 ### 12.12 Gather-Run Manifest CLI (implemented, [Technical Specification §11.3](vertex-tech-spec.md#113-gather-srccommandsgatherpy), complete as of 2026-07-22)
 
-The `gather-run.v1` manifest lifecycle (§11.3, Tech Spec) is invisible to programs that leave `gather.run_manifest_mode` at its default `off`; once a program opts into `shadow`/`enforce`, `vertex gather` and `vertex doctor --storage` gain the surfaces below. Full per-flag reference is `tests/contracts/cli_reference_snapshot.md`; this section captures the binding UX contracts.
+The `gather-run.v1` manifest lifecycle (§11.3, Tech Spec) is invisible to programs that leave `gather.run_manifest_mode` at its default `off`; unfinished-gather guards and warnings still apply in every mode. Once a program opts into `shadow`/`enforce`, `vertex gather` and `vertex doctor --storage` gain the surfaces below. Full per-flag reference is `tests/contracts/cli_reference_snapshot.md`; this section captures the binding UX contracts.
 
 Independently of manifest mode, a failed sprint-capacity fetch appears in gather's optional integration failures as `sprints/capacity` with safe retry guidance and exit 2 unless required-scope degradation takes precedence; usable sprint summaries remain available (RELO-W2.4e). The diagnostic omits provider error text and team/iteration identities. A successful empty capacity response is not a failure. Watch currently provides only a generic warning, not a structured capacity-failure result.
 

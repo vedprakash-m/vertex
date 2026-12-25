@@ -8,6 +8,7 @@
 ## Changelog
 
 - Last updated: 2026-12-24 - Add checked fact listing and draft citation review to the Program Context exchange (§9.32, §10.2).
+- Last updated: 2026-12-24 - Require direct read-only WorkIQ mail and calendar candidate evidence and honest failure reporting.
 - Last updated: 2026-12-24 - Keep removed-section claims out of post-confirm persistence without narrowing the release gate (§9.12).
 - Last updated: 2026-12-24 - Require explicit windows matching the declared window for change figures and source-time warnings on selected results (RVX-FR-06).
 - Last updated: 2026-12-24 - Clarify unknown action owners (QG-15) and record the incremental projection scale test (INV-RELO-25).
@@ -937,7 +938,7 @@ Each program has `programs/<prog>/program.yaml` containing:
 - `readiness` — readiness-gate enablement and snapshot freshness thresholds
 - `scorecard` — scorecard behavior toggles including dependency-risk uplift
 - `audit` — autonomy-audit retention and archive warning thresholds
-- `gather` — gather execution backend selection, plus an optional `gather-run.v1` manifest activation mode (`off`/`shadow`/`enforce`, complete as of 2026-07-22) that gates committed-run visibility for run-aware readers without changing legacy behavior until explicitly enabled — see Tech Spec §11.3 for the full binding contract
+- `gather` - gather execution backend selection, plus an optional `gather-run.v1` manifest activation mode (`off`/`shadow`/`enforce`, complete as of 2026-07-22) that gates committed-run visibility for run-aware readers; gather leases and unfinished markers apply in every mode - see Tech Spec §11.3 for the full binding contract
 
 Program-owned runtime metadata also includes:
 
@@ -1043,7 +1044,7 @@ Three contract files define structural rules:
 - Chart-cache reuse also requires the current query-definition hash, binding source/KQL, render mode/renderer/configuration and authored admission. Gather and report writeback share this identity; missing/null legacy hashes remain readable but require live refresh, and malformed hashes are refused explicitly. Definition equality is not proof of original-result completeness or permission.
 - Gather commit, completeness and publication paths retain bounded evidence for exact source target, permission, checkpoint, page/quarantine and snapshot binding. Missing or degraded evidence is unknown/partial, never an inferred FULL population.
 - ADO detail checkpoints are per provider/item/subresource and persist canonical evidence atomically with verification. A crash after gather promotion is recoverable from replayable intent, and bounded anti-entropy refresh prevents stale checkpoints from suppressing independently changed history.
-- Kusto typed results preserve scalar/table/time-series semantics and compact value/trend/SLO evidence. Cooperative cancellation is bounded; an uncooperative timeout stops later work rather than silently overlapping provider calls.
+- Kusto typed results preserve scalar/table/time-series semantics and compact value/trend/SLO evidence. Cooperative cancellation is bounded; an uncooperative timeout stops later sequential work rather than silently overlapping provider calls. Parallel queued queries retain their own deadlines.
 
 **UIL Channel Abstraction (Phases 0–5 complete):**
 
@@ -1648,6 +1649,8 @@ Lower-trust evidence cannot silently reduce higher-trust risk; rules apply to sh
 
 **RVX-FR-05 — Honest source identity, time and coverage.** Retain native IDs and version tokens where available, actual source-event time where known and retrieval time separately, with explicit temporal confidence; missing source time stays unknown across WorkIQ, Kusto and ADO analytics. An internal content key may deduplicate but is never presented as a native provider ID; position, prompt text and retrieval time are not identity; conversation IDs are not message IDs and meeting series are not occurrences, transcripts or fragments. ID-less or summary-only results are bounded provisional candidates and cannot establish completeness, independent corroboration, authoritative chronology or action identity. Coverage records configured and attempted scope, authorization, paging/limits, discovered/hydrated/quarantined counts, checkpoints, source times and limitations; an unknown expected population yields unknown coverage, not 100%. Not-returned is not deleted. Drift in schema, identity, paging, access or rate limits makes the affected capability visibly unqualified until revalidated. WorkIQ roles remain `DEGRADED` regardless of API success; a source waiver records owner, reason and expiry but never upgrades a role to full coverage, and a launch that relies on a waiver is an advisory disposition, not a complete source profile. Contracts: Tech §10.2 (WorkIQ observation integrity, native parent attribution), Tech §13.1.1. (open: RELO-W2.3, RELO-W2.4, RELO-W2.5, RELO-W2.9, RELO-W3.1–RELO-W3.4)
 
+Direct WorkIQ mail and calendar reads preserve native IDs and zoned source times, discard restricted evidence and report failed or incomplete reads without claiming empty success. Mail search terms are candidates, never proof of mailbox completeness; occurrence IDs never substitute for missing series IDs. Cached results count as direct evidence only when receipts record a direct read and no moved lane failed. These reads do not authorize mutations or change the pending-review gate.
+
 **RVX-FR-06 — Contracted metric interpretation.** Every material quantitative claim (KPI, chart or prose value) resolves to a versioned definition, binding and observation with unit, dimensional grain/uniqueness, measurement window and timezone, null/empty/denominator meaning, precision, query/parameter version, quality and source evidence. First-row extraction is valid only under an explicit scalar/cardinality or deterministic-selection contract; row-count previews are diagnostics, not metric semantics. Ratios keep numerator and denominator; averages carry weights where required; percentiles are never averaged; cross-workstream overlap is deduplicated or intentionally attributed. Zero, empty, stale, partial, failed, fallback and corrected results stay distinguishable; schema/type/cardinality violations fail visibly. A definition or binding change either establishes comparability or breaks the trend visibly; a newly bound KPI never inherits an unrelated series by display name. Historical publications stay immutable; late corrections create linked restatements. Where a query declares delta evidence, a change figure requires explicit current and previous windows matching the declared window. With a declared `source_time_column`, warn on stale, future or unknown source time on the selected result. Contracts: Tech §3.6, §10.2 (bound-metric row cardinality, scalar validity, measurement windows). (open: RELO-W3.5, RELO-W3.6)
 
 **RVX-FR-07 — One snapshot-bound program assessment.** The same authorized evidence snapshot and policy produce one deterministic `ProgramVerdict` (`src/core/program_verdict.py`) reused by every enabled report, cockpit, brief, review and escalation consumer. The assessment carries health, evidence confidence/coverage, schedule risk, completion phase, reasons, conflicts, affected milestones, owner/action asks and source references. An audience projection may omit restricted material but never recomputes a conflicting verdict; if the shared verdict itself would disclose restricted information it is withheld, and a separately authorized subset assessment carries a distinct scope/snapshot identity. Publication carries an explicit assessment/snapshot identity and data-as-of; a new gather never mutates an in-review assessment, and material changes invalidate affected approvals or require versioned re-review. (open: RELO-W2.8, RELO-W4.1, RELO-W4.2)
@@ -1973,7 +1976,7 @@ Zone C (`src/m365/`) — 52 modules. External I/O only: writes to journal (via g
 
 `AgencyBridge` wraps a subprocess CLI for MCP tool invocation. Supports:
 - ADO tools: `get_work_items`, `get_revisions`
-- WorkIQ tools: `ask_work_iq` (NL primary — confirmed present); `search_emails`, `search_teams`, `get_meetings`, `get_transcript` (typed fallbacks — uncertain availability, fail-silently if absent)
+- WorkIQ tools: `ask_work_iq` (NL reasoning); `search_emails`, `search_teams`, `get_meetings`, `get_transcript` (typed fallbacks - uncertain availability, fail-silently if absent); direct `fetch` for gather mail and calendar evidence (§12.5.1).
 - Probe: validates CLI availability and capabilities
 
 For Acme maturity workflows, WorkIQ queries are now generated per workstream from `workstreams.yaml -> signal_sources.workiq_keywords` and `workiq_exclude_keywords`, with program-level M365 prompt defaults retained as a compatibility fallback.
@@ -1982,8 +1985,8 @@ For Acme maturity workflows, WorkIQ queries are now generated per workstream fro
 
 | Client | Service | Via |
 |--------|---------|-----|
-| `GraphMailClient` | Email search | WorkIQ `ask_work_iq` NL primary + `search_emails` typed fallback |
-| `GraphCalendarClient` | Calendar search | WorkIQ `ask_work_iq` NL primary + `get_meetings` typed fallback |
+| `GraphMailClient` | Email search | Legacy WorkIQ NL/typed fallback; gather uses direct `fetch` |
+| `GraphCalendarClient` | Calendar search | Legacy WorkIQ NL/typed fallback; gather uses direct `fetch` |
 | `TeamsReader` | Teams message search | WorkIQ `ask_work_iq` NL only (no typed fallback) |
 | `TranscriptReader` | Meeting transcripts | WorkIQ `ask_work_iq` NL primary + `get_transcript` typed fallback |
 | `GraphSendClient` | Unqualified outbound adapter shape | Graph email send fails closed before provider access; local EML is operational |
@@ -2007,7 +2010,7 @@ After an operation is separately qualified, its manifest binding, revision check
 
 ### 12.5.1 WorkIQ Retrieval Requirements
 
-- **FR-WIQ-1 — Safe default:** broad mailbox discovery defaults to `legacy_nl`; structured enumeration is an explicit program or workstream policy and can be rolled back without migration.
+- **FR-WIQ-1 - Safe default:** broad mailbox discovery defaults to `legacy_nl`; structured enumeration is an explicit program or workstream policy and can be rolled back without migration. Gather's moved mail and calendar lanes use direct read-only fetch instead of question-route fallback.
 - **FR-WIQ-2 — Deterministic requests:** structured discovery uses an absolute date window, a bounded result count, and byte-identical prompts across configured union repetitions.
 - **FR-WIQ-3 — Fail-closed intake:** Vertex accepts only bounded records with a usable durable or deterministic preview identity, an ISO-8601 timestamp inside the requested window, no terminal-control content, and either no URL or an allowlisted Outlook URL. Invalid records never become signals.
 - **FR-WIQ-4 — Resilient recall:** qualified programs may union one to five uncached repetitions; semantic deduplication prevents repeated messages from multiplying review debt.
@@ -2305,7 +2308,7 @@ No MG gate is forceable. QG-4 still runs over the complete magazine render using
 
 **Bridge gate behavior:** QG-B1 and QG-B2 are enabled only when `trusted_baseline.yaml` exists. They act as forceable hard blocks during the bridge period (before `bridge_graduated: true` in `trusted_baseline.yaml`) and automatically downgrade to advisory warnings after bridge graduation. QG-B3 is retired after bridge graduation.
 
-**Prose carry-forward:** Prior prose carries into a new issue only for an edition that sets `carry_forward_prose`; the default is `false` for every edition. Without it, narratives, notes, summaries, ETAs, footnotes, intro and forwarding text, chapter subtitles, decisions and the LT commitment start empty, while risk levels and section and scorecard composition still carry. The operator gets a `check before publishing` list in draft and confirm preview: still-active decisions, the LT commitment, cleared ETAs and current text identical to the prior issue; it is never rendered. Existing current text is preserved. Without carry-forward, an empty workstream narrative shows the gap line, except that Medium uses its missing-narrative warning and Low or Done uses the item-count line. Editions that opt in keep the existing seeding and bridge rules.
+**Prose carry-forward:** Prior prose carries into a new issue only for an edition that sets `carry_forward_prose`; the default is `false` for every edition. Without it, narratives, notes, summaries, ETAs, footnotes, intro and forwarding text, chapter subtitles, decisions and the LT commitment start empty, while risk levels and section and scorecard composition still carry. The operator gets a `check before publishing` list in draft and confirm preview: still-active decisions, the LT commitment, cleared ETAs and current text identical to the prior issue; it is never rendered. Existing current text is preserved, including inactive authored files; scaffold-only inactive files retain the removed marker. Without carry-forward, an empty workstream narrative shows the gap line, except that Medium uses its missing-narrative warning and Low or Done uses the item-count line. Editions that opt in keep the existing seeding and bridge rules. Both AI prompt consumers omit earlier rolling summaries unless carry-forward is enabled; live evidence remains available.
 
 #### Remediation release gates (RELO-QG)
 

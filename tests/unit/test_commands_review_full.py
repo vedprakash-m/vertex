@@ -1690,7 +1690,7 @@ def test_generate_review_full_renders_workstream_raci_in_status_chips(repo_root:
         workstream_id="deployment_readiness",
         raci={
             "accountable": "alex_owner",
-            "responsible": ["isaiah_owner", "priya_owner"],
+            "responsible": ["isaiah_owner", "rowan_owner"],
             "consulted": ["sam_partner"],
             "informed": ["lt_staff"],
         },
@@ -1716,7 +1716,7 @@ def test_generate_review_full_renders_workstream_raci_in_status_chips(repo_root:
 
     reviewer_html = artifacts.html_path.read_text(encoding="utf-8")
 
-    assert "RACI: A alex_owner | R isaiah_owner, priya_owner | C sam_partner | I lt_staff" in reviewer_html
+    assert "RACI: A alex_owner | R isaiah_owner, rowan_owner | C sam_partner | I lt_staff" in reviewer_html
 
 
 def test_generate_review_full_renders_forecast_why_lines(repo_root: Path, tmp_path: Path) -> None:
@@ -2982,7 +2982,7 @@ def _seed_review_full_trust_state(programs_root: Path) -> None:
                 action_id=f"review-escalation-{index}",
                 level="l3",
                 author_alias="owner",
-                subject_alias="priya",
+                subject_alias="rowan",
                 evidence_refs=(f"decision_ask:ask-{index}", "workstream:acme"),
                 policy_rule="decision_ask_escalation",
                 accepted=True,

@@ -361,7 +361,7 @@ def test_meeting_close_disabled_mode_writes_no_ai_artifacts(tmp_path: Path, monk
                 title="LT Sync",
                 captured_at="2026-05-21T12:00:00+00:00",
                 web_url="https://contoso/meetings/lt-sync-disabled",
-                content="Action: follow up with priya by 2026-05-14 on WI:101 to confirm the ramp packet.",
+                content="Action: follow up with rowan by 2026-05-14 on WI:101 to confirm the ramp packet.",
             )
         ),
     )

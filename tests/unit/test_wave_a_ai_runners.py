@@ -259,7 +259,7 @@ def test_blurb_runner_parity_cache_tamper_and_report_ai_opt_in(
         ),
         editorial_rules=rules,
     )
-    ai_context = SimpleNamespace(program_id="demo", programs_root=tmp_path / "cmd", approved_signals=(), workstreams=())
+    ai_context = SimpleNamespace(program_id="demo", programs_root=tmp_path / "cmd", approved_signals=(), workstreams=(), carry_forward_prose=False)
     cmd_client = _StaticStructuredClient(blurb_payload)
     section = SimpleNamespace(section_id="identity", title="Identity", items=items)
 

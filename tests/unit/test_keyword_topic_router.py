@@ -8,20 +8,20 @@ from src.core.models_v2 import Workstream, WorkstreamSignalSources
 def test_route_m365_artifact_uses_participant_aliases_for_owner_bonus() -> None:
     workstreams = (
         Workstream(id="acme", name="Store rollout", pm_owner="operator"),
-        Workstream(id="contoso", name="Device delivery", pm_owner="priya"),
+        Workstream(id="contoso", name="Device delivery", pm_owner="rowan"),
     )
 
     decision = route_m365_artifact(
         display_name="Weekly sync",
         subject_or_title="General status follow-up",
-        participant_aliases=("priya",),
+        participant_aliases=("rowan",),
         sample_text="No workstream keywords were mentioned explicitly.",
         workstreams=workstreams,
     )
 
     assert decision.workstream_id == "contoso"
     assert decision.confidence == 0.15
-    assert "participant aliases ('priya',)" in decision.reasoning
+    assert "participant aliases ('rowan',)" in decision.reasoning
 
 
 def test_keyword_topic_router_combines_keyword_and_participant_signals() -> None:
@@ -36,7 +36,7 @@ def test_keyword_topic_router_combines_keyword_and_participant_signals() -> None
         Workstream(
             id="contoso",
             name="Device delivery",
-            pm_owner="priya",
+            pm_owner="rowan",
             signal_sources=WorkstreamSignalSources(workiq_keywords=("firmware",)),
         ),
     )
@@ -44,7 +44,7 @@ def test_keyword_topic_router_combines_keyword_and_participant_signals() -> None
     decision = router.route_artifact(
         display_name="Firmware follow-up",
         subject_or_title="EXD pilot status",
-        participant_aliases=("priya",),
+        participant_aliases=("rowan",),
         sample_text="Firmware sign-off remains the blocking item for the EXD pilot.",
         workstream_profiles=workstreams,
         recent_confirmed_signals=None,
@@ -52,7 +52,7 @@ def test_keyword_topic_router_combines_keyword_and_participant_signals() -> None
 
     assert decision.workstream_id == "contoso"
     assert decision.confidence > 0.45
-    assert "participant aliases ('priya',)" in decision.reasoning
+    assert "participant aliases ('rowan',)" in decision.reasoning
     assert "Matched keywords ('firmware',)" in decision.reasoning
 
 
@@ -78,20 +78,20 @@ def test_route_m365_artifact_uses_workstream_aliases_for_owner_bonus() -> None:
 def test_route_m365_artifact_uses_responsible_owner_aliases_for_owner_bonus() -> None:
     workstreams = (
         Workstream(id="acme", name="Store rollout", responsible_owners=("operator",)),
-        Workstream(id="contoso", name="Device delivery", responsible_owners=("priya",)),
+        Workstream(id="contoso", name="Device delivery", responsible_owners=("rowan",)),
     )
 
     decision = route_m365_artifact(
         display_name="Weekly sync",
         subject_or_title="General status follow-up",
-        participant_aliases=("priya",),
+        participant_aliases=("rowan",),
         sample_text="No workstream keywords were mentioned explicitly.",
         workstreams=workstreams,
     )
 
     assert decision.workstream_id == "contoso"
     assert decision.confidence == 0.15
-    assert "participant aliases ('priya',)" in decision.reasoning
+    assert "participant aliases ('rowan',)" in decision.reasoning
 
 
 def test_route_m365_artifact_uses_area_path_anchors_to_override_weaker_keyword_match() -> None:

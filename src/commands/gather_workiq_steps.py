@@ -36,10 +36,11 @@ def finalize_workiq_receipt(receipt: WorkIQPlanReceipt, *, received: int | None,
     bounded: dict[str, int] = {}
     remaining = discarded or 0
     for reason, count in reasons.items():
-        amount = min(max(0, count), remaining)
+        amount = max(0, count) if reason == "invalid_term" else min(max(0, count), remaining)
         if amount:
             bounded[reason] = amount
-            remaining -= amount
+            if reason != "invalid_term":
+                remaining -= amount
     if remaining:
         bounded["unknown"] = bounded.get("unknown", 0) + remaining
     receipt_reason = next(iter(bounded), "no_transcript" if no_transcript else receipt.reason_category)
@@ -82,6 +83,12 @@ def format_workiq_receipt(receipt: WorkIQPlanReceipt) -> str:
     text = f"[workiq] plan {receipt.plan_index + 1} {receipt.status}: {receipt.query_name}"
     if receipt.reason_category:
         text += f" | {receipt.reason_category}"
+    if receipt.route:
+        text += f" | route={receipt.route}"
+    if receipt.pages is not None:
+        text += f" | pages={receipt.pages}"
+    if receipt.coverage:
+        text += f" | coverage={receipt.coverage}"
     if receipt.received is not None:
         text += f" | received={receipt.received}, kept={receipt.kept}, discarded={receipt.discarded}"
     if receipt.discard_reasons:
@@ -213,10 +220,11 @@ def _run_m365_discovery_pass(
     topic_router: IM365TopicRouter,
     programs_root: Path,
     plan_receipt_sink: list[WorkIQPlanReceipt] | None = None,
+    lookback_days: int = 14,
 ) -> tuple[tuple[M365RegistryArtifact, ...], tuple[str, ...]]:
     kwargs: dict[str, Any] = dict(program_id=program_id, as_of=as_of, workstreams=workstreams,
         bridge_client=bridge_client, topic_router=topic_router, programs_root=programs_root,
-        result_limit=_M365_DISCOVERY_RESULT_LIMIT)
+        result_limit=_M365_DISCOVERY_RESULT_LIMIT, lookback_days=lookback_days)
     if plan_receipt_sink is not None:
         kwargs["plan_receipt_sink"] = plan_receipt_sink
     return run_m365_discovery_pass(**kwargs)

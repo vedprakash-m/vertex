@@ -92,6 +92,8 @@ def render_ready_result(result: ConfirmResult, *, edition: str) -> None:
         typer.echo(f"[Open the finished issue]({link})")
     else:
         typer.echo("The issue changed. A new preview is needed.")
+    for warning in candidate.get("warnings", ()):
+        typer.echo(warning)
     rows = {row.get("gate"): row for row in candidate["blockers"]}
     overdue = {row["id"] for row in rows.get("QG-9", {}).get("items", [])}
     fresh = {row["id"] for row in rows.get("QG-1", {}).get("items", [])} - overdue
@@ -180,11 +182,15 @@ def prepare_confirmation_candidate(
     edition: str, issue: int, bundle: Any, draft_state: dict[str, Any], draft_manifest: ConfirmDraftManifest,
     artifacts: tuple[Any, ...], forced: tuple[Any, ...], forces: dict[str, str], failures: tuple[str, ...],
     programs_root: Path, *, write: bool, reports_root: Path | None = None, review_bytes: list[bytes] | None = None,
+    gather_guard_mark: Any = None,
 ) -> dict[str, Any]:
     from src.commands.confirm import (
         _build_confirmed_eml_bytes,
         _parse_datetime_required,
     )
+    from src.core.gather_unfinished import guard_edition
+    if write and gather_guard_mark is None:
+        gather_guard_mark = guard_edition(edition, programs_root)
 
     root = get_program_output_dir(edition, programs_root=programs_root) / f"issue_{issue:03d}"
     html, markdown = artifacts[4], artifacts[5]
@@ -234,6 +240,7 @@ def prepare_confirmation_candidate(
              "review_fallback_hash": hash_jsonable(artifacts[6].review_status),
              "html_hash": hash_content(html.encode("utf-8")), "md_hash": hash_content(markdown.encode("utf-8")), "eml_hash": hash_content(eml)}
     if write and not root.exists():
+        guard_edition(edition, programs_root, since=gather_guard_mark)
         root.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=root.parent, prefix=".preview-") as scratch:
             pending = Path(scratch) / "preview"
@@ -253,6 +260,7 @@ def prepare_confirmation_candidate(
     issue_path = paths["html"] if all(paths[name].is_file() and hash_content(paths[name].read_bytes()) == bound[f"{name}_hash"] for name in ("html", "md", "eml")) else None
     if write and issue_path is None:
         raise ConfirmError("The versioned preview is incomplete or changed; no files were overwritten.")
+    risk_warnings = tuple(warning for warning in artifacts[1] if warning.startswith("Risk register presentation"))
     return {
         "version": version, "html_path": str(paths["html"]), "md_path": str(paths["md"]), "eml_path": str(paths["eml"]),
         "issue_path": str(issue_path) if issue_path is not None else None,
@@ -260,6 +268,7 @@ def prepare_confirmation_candidate(
         "html_bytes": html.encode("utf-8"), "md_bytes": markdown.encode("utf-8"), "eml_bytes": eml,
         "blockers": [], "exceptions": [], "passed": not failures,
         "display_name": display_name,
+        **({"warnings": risk_warnings} if risk_warnings else {}),
     }
 
 

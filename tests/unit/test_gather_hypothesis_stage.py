@@ -37,7 +37,7 @@ def test_run_hypothesis_proposer_stage_creates_hypothesis_for_eligible_claim(tmp
                 text="Expected by 2026-06-01",
                 entity_refs=("WI:1234",),
                 claim_date=date(2026, 5, 20),
-                owner_alias="priya",
+                owner_alias="rowan",
                 due_date=date(2026, 6, 1),
             ),
         ),

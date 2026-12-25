@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.gather_unfinished import guard_edition, require_finished_gather
 
 import csv
 from dataclasses import dataclass
@@ -89,7 +90,7 @@ def prep_command(
             edition_name=edition,
             use_structured_runner=use_structured_runner,
         )
-    except typer.BadParameter as error:
+    except (ConfigError, typer.BadParameter) as error:
         typer.echo(str(error))
         raise typer.Exit(code=2)
     if format == "human":
@@ -141,11 +142,13 @@ def generate_prep_brief(
     programs_root, resolved_reports_root, resolved_archive_root = resolve_report_workspace_roots(
         selected_programs_root, selected_reports_root, selected_archive_root,
     )
+    mark = guard_edition(edition_name, programs_root)
     generated_at = as_of or datetime.now(timezone.utc)
 
     resolved_v2 = resolve_edition(edition_name, programs_root=programs_root)
     if resolved_v2 is None or resolved_v2.edition.altitude != "satellite":
         raise typer.BadParameter("prep is only available for V2 satellite editions.")
+    mark = require_finished_gather(resolved_v2.program.id, programs_root, since=mark)
 
     bundle = load_bundle(
         edition_name,
@@ -353,6 +356,7 @@ def generate_prep_brief(
         open_decision_asks=open_decision_asks,
         scorecard_trends=scorecard_trends,
     )
+    require_finished_gather(resolved_v2.program.id, programs_root, since=mark)
     path = _write_output_text(get_program_output_dir(edition_name, programs_root=programs_root) / "prep_brief.md", markdown)
     return PrepBriefArtifacts(issue_number=issue_number, markdown_path=path)
 

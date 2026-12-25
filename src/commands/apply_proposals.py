@@ -1,23 +1,28 @@
 from __future__ import annotations
+from src.core.gather_unfinished import require_finished_gather
 
 from dataclasses import dataclass
 from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
+import os
 from pathlib import Path
 import shutil
+import stat
 
 import typer
 
 from src.core.ban_list_validator import find_ban_list_violations
 from src.core.archive_store import find_latest_confirmed_entry, is_issue_confirmed, read_archive_index
+from src.core.exceptions import ConfigError
 from src.core.models import ArchiveIndex
 from src.core.config_loader import REPORTS_ROOT, load_bundle
-from src.core.edition_resolver import resolve_edition_paths
+from src.core.edition_resolver import ResolvedEditionPaths, resolve_edition_paths
 from src.core.models_v2 import SectionRevisionProposal, SectionRevisionStatus
-from src.core.narrative_store import get_narratives_dir, load_narratives, narrative_filename_for_section, write_narrative_section
+from src.core.narrative_store import _write_markdown, inject_narrative_placeholders, load_narratives, narrative_filename_for_section, strip_scaffold_comments
 from src.core.section_proposal_store import load_proposals, update_proposal_status
 from src.core.snapshot_store import ARCHIVE_ROOT
+from src.core.workspace_paths import REPO_ROOT, is_bare_identifier, resolve_command_report_workspace_roots, resolve_report_workspace_roots
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,24 +183,39 @@ def preview_section_revision_proposals_undo(
     reports_root: Path | None = None,
     archive_root: Path | None = None,
 ) -> UndoProposalsArtifacts:
-    resolved_reports_root = reports_root or REPORTS_ROOT
-    resolved_archive_root = archive_root or ARCHIVE_ROOT
-    resolved_paths = resolve_edition_paths(
-        edition_name,
-        programs_root=resolved_reports_root.parent / "programs",
+    programs_root, resolved_reports_root, resolved_archive_root = resolve_command_report_workspace_roots(
+        reports_root=reports_root if reports_root is not None else (REPORTS_ROOT if REPORTS_ROOT != REPO_ROOT / "reports" else None),
+        archive_root=archive_root if archive_root is not None else (ARCHIVE_ROOT if ARCHIVE_ROOT != REPO_ROOT / "archive" else None),
     )
+    artifacts, _ = _preview_section_revision_proposals_undo(
+        edition_name=edition_name, issue_number=issue_number, reports_root=resolved_reports_root,
+        archive_root=resolved_archive_root, programs_root=programs_root,
+    )
+    return artifacts
+
+
+def _preview_section_revision_proposals_undo(
+    *,
+    edition_name: str,
+    issue_number: int | None,
+    reports_root: Path,
+    archive_root: Path,
+    programs_root: Path,
+) -> tuple[UndoProposalsArtifacts, ResolvedEditionPaths]:
+    resolved_paths = _resolve_proposal_edition(edition_name, programs_root)
     if resolved_paths is None:
         raise typer.BadParameter(f"Unknown edition '{edition_name}'.")
     resolved_issue_number = issue_number if issue_number is not None else _resolve_default_undo_issue_number(
         edition_name=edition_name,
         program_id=resolved_paths.program_id,
-        reports_root=resolved_reports_root,
-        archive_root=resolved_archive_root,
+        reports_root=reports_root,
+        archive_root=archive_root,
+        programs_root=programs_root,
     )
     available_backups = _list_narrative_backups(
         program_id=resolved_paths.program_id,
         issue_number=resolved_issue_number,
-        reports_root=resolved_reports_root,
+        programs_root=programs_root,
     )
     if not available_backups:
         raise typer.BadParameter(f"No narrative backups found for Issue {resolved_issue_number:03d}.")
@@ -203,7 +223,7 @@ def preview_section_revision_proposals_undo(
         issue_number=resolved_issue_number,
         restored_backup_path=available_backups[-1],
         available_backups=available_backups,
-    )
+    ), resolved_paths
 
 
 def undo_section_revision_proposals(
@@ -213,29 +233,30 @@ def undo_section_revision_proposals(
     reports_root: Path | None = None,
     archive_root: Path | None = None,
 ) -> UndoProposalsArtifacts:
-    artifacts = preview_section_revision_proposals_undo(
+    programs_root, resolved_reports_root, resolved_archive_root = resolve_command_report_workspace_roots(
+        reports_root=reports_root if reports_root is not None else (REPORTS_ROOT if REPORTS_ROOT != REPO_ROOT / "reports" else None),
+        archive_root=archive_root if archive_root is not None else (ARCHIVE_ROOT if ARCHIVE_ROOT != REPO_ROOT / "archive" else None),
+    )
+    from src.core.gather_unfinished import guard_edition
+    mark = guard_edition(edition_name, programs_root)
+    artifacts, resolved_paths = _preview_section_revision_proposals_undo(
         edition_name=edition_name,
         issue_number=issue_number,
-        reports_root=reports_root,
-        archive_root=archive_root,
+        reports_root=resolved_reports_root,
+        archive_root=resolved_archive_root,
+        programs_root=programs_root,
     )
-    resolved_reports_root = reports_root or REPORTS_ROOT
-    resolved_archive_root = archive_root or ARCHIVE_ROOT
     if is_issue_confirmed(edition_name, artifacts.issue_number, archive_root=resolved_archive_root):
         raise typer.BadParameter(
             f"Issue {artifacts.issue_number:03d} is already confirmed (published) and its narrative is locked — "
             "the proposal-apply cannot be undone for a published issue."
         )
-    resolved_programs_root = resolved_reports_root.parent / "programs"
-    target_dir = get_narratives_dir(
-        edition_name,
-        artifacts.issue_number,
-        reports_root=resolved_reports_root,
-        programs_root=resolved_programs_root,
-    )
+    target_dir = _resolved_narratives_dir(resolved_paths, artifacts.issue_number)
+    _validate_tree(artifacts.restored_backup_path, resolved_paths.program_dir, "Narrative backup")
+    guard_edition(edition_name, programs_root, since=mark)
     if target_dir.exists():
         shutil.rmtree(target_dir)
-    shutil.copytree(artifacts.restored_backup_path, target_dir)
+    shutil.copytree(artifacts.restored_backup_path, target_dir, symlinks=True)
     return artifacts
 
 
@@ -248,12 +269,11 @@ def prompt_for_section_revision_actions(
     prompt_fn=typer.prompt,
     echo_fn=typer.echo,
 ) -> InteractiveProposalDecisions:
-    resolved_reports_root = reports_root or REPORTS_ROOT
-    resolved_archive_root = archive_root or ARCHIVE_ROOT
-    resolved_paths = resolve_edition_paths(
-        edition_name,
-        programs_root=resolved_reports_root.parent / "programs",
+    programs_root, resolved_reports_root, resolved_archive_root = resolve_command_report_workspace_roots(
+        reports_root=reports_root if reports_root is not None else (REPORTS_ROOT if REPORTS_ROOT != REPO_ROOT / "reports" else None),
+        archive_root=archive_root if archive_root is not None else (ARCHIVE_ROOT if ARCHIVE_ROOT != REPO_ROOT / "archive" else None),
     )
+    resolved_paths = _resolve_proposal_edition(edition_name, programs_root)
     if resolved_paths is None:
         raise typer.BadParameter(f"Unknown edition '{edition_name}'.")
     resolved_issue_number = issue_number if issue_number is not None else _resolve_default_issue_number(
@@ -261,11 +281,12 @@ def prompt_for_section_revision_actions(
         program_id=resolved_paths.program_id,
         reports_root=resolved_reports_root,
         archive_root=resolved_archive_root,
+        programs_root=programs_root,
     )
     pending_proposals = load_proposals(
         resolved_paths.program_id,
         resolved_issue_number,
-        programs_root=resolved_reports_root.parent / "programs",
+        programs_root=programs_root,
         status_filter={SectionRevisionStatus.PENDING},
     )
     if not pending_proposals:
@@ -317,12 +338,11 @@ def preview_accept_all_proposals(
     reports_root: Path | None = None,
     archive_root: Path | None = None,
 ) -> AcceptAllPreview:
-    resolved_reports_root = reports_root or REPORTS_ROOT
-    resolved_archive_root = archive_root or ARCHIVE_ROOT
-    resolved_paths = resolve_edition_paths(
-        edition_name,
-        programs_root=resolved_reports_root.parent / "programs",
+    programs_root, resolved_reports_root, resolved_archive_root = resolve_command_report_workspace_roots(
+        reports_root=reports_root if reports_root is not None else (REPORTS_ROOT if REPORTS_ROOT != REPO_ROOT / "reports" else None),
+        archive_root=archive_root if archive_root is not None else (ARCHIVE_ROOT if ARCHIVE_ROOT != REPO_ROOT / "archive" else None),
     )
+    resolved_paths = _resolve_proposal_edition(edition_name, programs_root)
     if resolved_paths is None:
         raise typer.BadParameter(f"Unknown edition '{edition_name}'.")
     resolved_issue_number = issue_number if issue_number is not None else _resolve_default_issue_number(
@@ -330,11 +350,12 @@ def preview_accept_all_proposals(
         program_id=resolved_paths.program_id,
         reports_root=resolved_reports_root,
         archive_root=resolved_archive_root,
+        programs_root=programs_root,
     )
     pending_proposals = load_proposals(
         resolved_paths.program_id,
         resolved_issue_number,
-        programs_root=resolved_reports_root.parent / "programs",
+        programs_root=programs_root,
         status_filter={SectionRevisionStatus.PENDING},
     )
     if not pending_proposals:
@@ -365,19 +386,22 @@ def apply_section_revision_proposals(
     reports_root: Path | None = None,
     archive_root: Path | None = None,
 ) -> ApplyProposalsArtifacts:
-    resolved_reports_root = reports_root or REPORTS_ROOT
-    resolved_archive_root = archive_root or ARCHIVE_ROOT
-    resolved_paths = resolve_edition_paths(
-        edition_name,
-        programs_root=resolved_reports_root.parent / "programs",
+    programs_root, resolved_reports_root, resolved_archive_root = resolve_command_report_workspace_roots(
+        reports_root=reports_root if reports_root is not None else (REPORTS_ROOT if REPORTS_ROOT != REPO_ROOT / "reports" else None),
+        archive_root=archive_root if archive_root is not None else (ARCHIVE_ROOT if ARCHIVE_ROOT != REPO_ROOT / "archive" else None),
     )
+    resolved_paths = _resolve_proposal_edition(edition_name, programs_root)
     if resolved_paths is None:
         raise typer.BadParameter(f"Unknown edition '{edition_name}'.")
+    mark = None
+    if accept or accept_modified or accept_all:
+        mark = require_finished_gather(resolved_paths.program_id, programs_root)
     resolved_issue_number = issue_number if issue_number is not None else _resolve_default_issue_number(
         edition_name=edition_name,
         program_id=resolved_paths.program_id,
         reports_root=resolved_reports_root,
         archive_root=resolved_archive_root,
+        programs_root=programs_root,
     )
     if is_issue_confirmed(edition_name, resolved_issue_number, archive_root=resolved_archive_root):
         raise typer.BadParameter(
@@ -387,7 +411,7 @@ def apply_section_revision_proposals(
     pending_proposals = load_proposals(
         resolved_paths.program_id,
         resolved_issue_number,
-        programs_root=resolved_reports_root.parent / "programs",
+        programs_root=programs_root,
         status_filter={SectionRevisionStatus.PENDING},
     )
     if not pending_proposals:
@@ -432,14 +456,14 @@ def apply_section_revision_proposals(
     )
     rejected_proposals = tuple(pending_by_section[section_id] for section_id in sorted(reject_sections))
 
-    resolved_programs_root = resolved_reports_root.parent / "programs"
     for proposal in accepted_proposals:
         _validate_source_hash(
             edition_name=edition_name,
             issue_number=resolved_issue_number,
             proposal=proposal,
             reports_root=resolved_reports_root,
-            programs_root=resolved_programs_root,
+            programs_root=programs_root,
+            edition_paths=resolved_paths,
         )
     for proposal, _accepted_text in accepted_modified_proposals:
         _validate_source_hash(
@@ -447,13 +471,15 @@ def apply_section_revision_proposals(
             issue_number=resolved_issue_number,
             proposal=proposal,
             reports_root=resolved_reports_root,
-            programs_root=resolved_programs_root,
+            programs_root=programs_root,
+            edition_paths=resolved_paths,
         )
 
     bundle = load_bundle(
         edition_name,
         reports_root=resolved_reports_root,
-        programs_root=resolved_programs_root,
+        programs_root=programs_root,
+        editions_root=programs_root.parent / "editions",
     )
     for proposal in accepted_proposals:
         if proposal.proposed_text is None:
@@ -473,12 +499,17 @@ def apply_section_revision_proposals(
     backup_path: Path | None = None
     proposals_requiring_write = tuple(proposal for proposal in accepted_proposals if proposal.proposed_text is not None)
     modified_writes = tuple(accepted_modified_proposals)
+    if not dry_run and (proposals_requiring_write or modified_writes):
+        if mark is not None:
+            require_finished_gather(resolved_paths.program_id, programs_root, since=mark)
     if not dry_run and proposals_requiring_write:
         backup_path = _backup_narratives_dir(
             edition_name=edition_name,
             issue_number=resolved_issue_number,
             program_id=resolved_paths.program_id,
             reports_root=resolved_reports_root,
+            programs_root=programs_root,
+            edition_paths=resolved_paths,
             proposals=proposals_requiring_write,
         )
     if not dry_run and backup_path is None and modified_writes:
@@ -487,36 +518,26 @@ def apply_section_revision_proposals(
             issue_number=resolved_issue_number,
             program_id=resolved_paths.program_id,
             reports_root=resolved_reports_root,
+            programs_root=programs_root,
+            edition_paths=resolved_paths,
             proposals=tuple(proposal for proposal, _accepted_text in modified_writes),
         )
 
     if not dry_run:
+        if mark is not None and not (proposals_requiring_write or modified_writes):
+            require_finished_gather(resolved_paths.program_id, programs_root, since=mark)
         for proposal in proposals_requiring_write:
             assert proposal.proposed_text is not None
-            write_narrative_section(
-                edition_name,
-                resolved_issue_number,
-                proposal.section_id,
-                proposal.proposed_text,
-                reports_root=resolved_reports_root,
-                programs_root=resolved_programs_root,
-            )
+            _write_resolved_narrative(resolved_paths, resolved_issue_number, proposal.section_id, proposal.proposed_text)
         for proposal, accepted_text in modified_writes:
-            write_narrative_section(
-                edition_name,
-                resolved_issue_number,
-                proposal.section_id,
-                accepted_text,
-                reports_root=resolved_reports_root,
-                programs_root=resolved_programs_root,
-            )
+            _write_resolved_narrative(resolved_paths, resolved_issue_number, proposal.section_id, accepted_text)
         for proposal in accepted_proposals:
             update_proposal_status(
                 proposal.proposal_id,
                 SectionRevisionStatus.ACCEPTED,
                 program_id=resolved_paths.program_id,
                 issue_number=resolved_issue_number,
-                programs_root=resolved_reports_root.parent / "programs",
+                programs_root=programs_root,
             )
         for proposal, accepted_text in accepted_modified_proposals:
             update_proposal_status(
@@ -525,7 +546,7 @@ def apply_section_revision_proposals(
                 accepted_text=accepted_text,
                 program_id=resolved_paths.program_id,
                 issue_number=resolved_issue_number,
-                programs_root=resolved_reports_root.parent / "programs",
+                programs_root=programs_root,
             )
         for proposal in rejected_proposals:
             update_proposal_status(
@@ -533,7 +554,7 @@ def apply_section_revision_proposals(
                 SectionRevisionStatus.REJECTED,
                 program_id=resolved_paths.program_id,
                 issue_number=resolved_issue_number,
-                programs_root=resolved_reports_root.parent / "programs",
+                programs_root=programs_root,
             )
 
     return ApplyProposalsArtifacts(
@@ -567,13 +588,23 @@ def _validate_source_hash(
     proposal: SectionRevisionProposal,
     reports_root: Path,
     programs_root: Path,
+    edition_paths: ResolvedEditionPaths | None = None,
 ) -> None:
-    current_narratives = load_narratives(
-        edition_name,
-        issue_number,
-        reports_root=reports_root,
-        programs_root=programs_root,
-    )
+    if edition_paths is None:
+        current_narratives = load_narratives(edition_name, issue_number, reports_root=reports_root, programs_root=programs_root)
+    else:
+        directory = _resolved_narratives_dir(edition_paths, issue_number)
+        current_narratives = {}
+        if directory.exists():
+            _validate_tree(directory, edition_paths.program_dir, "Narrative directory")
+            current_narratives = {
+                path.name: strip_scaffold_comments(path.read_text(encoding="utf-8"))
+                for path in sorted(directory.glob("*.md"))
+            }
+            artifact_root = programs_root if edition_paths.edition_path.is_relative_to(programs_root) else None
+            current_narratives = inject_narrative_placeholders(
+                edition_name, issue_number, current_narratives, reports_root=reports_root, programs_root=artifact_root,
+            )
     filename = narrative_filename_for_section(proposal.section_id)
     current_text = (current_narratives.get(filename) or "").strip()
     hash_basis = current_text if current_text else proposal.current_text
@@ -590,23 +621,118 @@ def _backup_narratives_dir(
     issue_number: int,
     program_id: str,
     reports_root: Path,
+    programs_root: Path | None = None,
     proposals: tuple[SectionRevisionProposal, ...],
+    edition_paths: ResolvedEditionPaths | None = None,
 ) -> Path:
-    source_dir = get_narratives_dir(
-        edition_name,
-        issue_number,
-        reports_root=reports_root,
-        programs_root=reports_root.parent / "programs",
-    )
+    programs_root = programs_root if programs_root is not None else reports_root.parent / "programs"
+    if edition_paths is None:
+        edition_paths = _resolve_proposal_edition(edition_name, programs_root)
+        if edition_paths is None:
+            raise typer.BadParameter(f"Unknown edition '{edition_name}'.")
+    source_dir = _resolved_narratives_dir(edition_paths, issue_number)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    target_dir = reports_root.parent / "programs" / program_id / "runtime" / "backups" / "narratives" / f"issue_{issue_number:03d}" / timestamp
+    target_dir = programs_root / program_id / "runtime" / "backups" / "narratives" / f"issue_{issue_number:03d}" / timestamp
+    _require_contained(target_dir, edition_paths.program_dir, "Narrative backup")
+    _validate_tree(source_dir, edition_paths.program_dir, "Narrative directory")
     target_dir.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source_dir, target_dir)
+    shutil.copytree(source_dir, target_dir, symlinks=True)
     for proposal in proposals:
         path = target_dir / narrative_filename_for_section(proposal.section_id)
         if not path.exists():
             path.write_text(proposal.current_text, encoding="utf-8")
     return target_dir
+
+
+def _resolved_narratives_dir(edition_paths: ResolvedEditionPaths, issue_number: int) -> Path:
+    directory = edition_paths.program_dir / "narratives" / f"issue_{issue_number:03d}"
+    _require_contained(directory, edition_paths.program_dir, "Narrative directory")
+    return directory
+
+
+def _write_resolved_narrative(
+    edition_paths: ResolvedEditionPaths, issue_number: int, section_id: str, text: str,
+) -> None:
+    directory = _resolved_narratives_dir(edition_paths, issue_number)
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / narrative_filename_for_section(section_id)
+    _require_contained(target, directory, "Narrative section")
+    _write_markdown(target, text)
+
+
+def _require_contained(path: Path, root: Path, label: str) -> None:
+    try:
+        if not path.resolve().is_relative_to(root.resolve()):
+            raise ConfigError(f"{label} escapes its selected root.")
+    except (OSError, RuntimeError) as error:
+        raise ConfigError(f"{label} cannot be resolved within its selected root.") from error
+
+
+def _validate_tree(path: Path, root: Path, label: str) -> None:
+    _require_contained(path, root, label)
+    _refuse_linked_directory(path)
+
+    def fail(error: OSError) -> None:
+        raise ConfigError(f"{label} cannot be inspected before copying.") from error
+
+    for directory, children, files in os.walk(path, followlinks=False, onerror=fail):
+        for name in (*children, *files):
+            child = Path(directory) / name
+            _require_contained(child, root, label)
+            _refuse_linked_directory(child)
+
+
+def _refuse_linked_directory(path: Path) -> None:
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return
+    tag = getattr(metadata, "st_reparse_tag", 0)
+    junction = tag == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
+    if junction or (stat.S_ISLNK(metadata.st_mode) and path.is_dir()):
+        raise ConfigError("Narrative tree contains a linked directory or junction.")
+
+
+def _resolve_proposal_edition(edition_name: str, programs_root: Path) -> ResolvedEditionPaths | None:
+    try:
+        if not is_bare_identifier(edition_name):
+            raise ConfigError("Invalid edition identifier: use a bare filename stem without paths or wildcard characters.")
+        canonical_found = False
+        if programs_root.is_dir():
+            for entry in programs_root.iterdir():
+                if _validate_edition_candidates(entry, edition_name, programs_root):
+                    canonical_found = True
+        editions_root = programs_root.parent / "editions"
+        sibling = editions_root / f"{edition_name}.yaml"
+        if not canonical_found and (sibling.exists() or sibling.is_symlink()):
+            _require_contained(editions_root, programs_root.parent, "Sibling editions folder")
+            _require_contained(sibling, editions_root, "Sibling edition")
+        paths = resolve_edition_paths(edition_name, programs_root=programs_root, editions_root=editions_root)
+        if paths is not None:
+            _require_contained(paths.program_dir, programs_root, "Program folder")
+            if paths.edition_path.parent == editions_root:
+                _require_contained(paths.edition_path, editions_root, "Sibling edition")
+            else:
+                _require_contained(paths.edition_path, programs_root, "Edition")
+        return paths
+    except (OSError, RuntimeError) as error:
+        raise ConfigError("Selected proposal program or edition cannot be accessed.") from error
+
+
+def _validate_edition_candidates(entry: Path, edition_name: str, programs_root: Path) -> bool:
+    found = False
+    if entry.name == "_templates" and entry.is_dir():
+        for template in entry.iterdir():
+            if _validate_edition_candidates(template, edition_name, programs_root):
+                found = True
+    edition_dir = entry / "editions"
+    candidate = edition_dir / f"{edition_name}.yaml"
+    if candidate.exists() or candidate.is_symlink():
+        _require_contained(entry, programs_root, "Program folder")
+        _require_contained(edition_dir, programs_root, "Edition folder")
+        _require_contained(candidate, programs_root, "Edition")
+        found = True
+    return found
 
 
 def _source_hash(text: str) -> str:
@@ -617,14 +743,24 @@ def _list_narrative_backups(
     *,
     program_id: str,
     issue_number: int,
-    reports_root: Path,
+    reports_root: Path | None = None,
+    programs_root: Path | None = None,
 ) -> tuple[Path, ...]:
-    backups_root = reports_root.parent / "programs" / program_id / "runtime" / "backups" / "narratives" / f"issue_{issue_number:03d}"
+    if programs_root is None:
+        programs_root = reports_root.parent / "programs" if reports_root is not None else resolve_report_workspace_roots()[0]
+    program_dir = programs_root / program_id
+    _require_contained(program_dir, programs_root, "Program folder")
+    backups_root = programs_root / program_id / "runtime" / "backups" / "narratives" / f"issue_{issue_number:03d}"
+    _require_contained(backups_root, program_dir, "Narrative backups")
     if not backups_root.exists():
-        backups_root = reports_root.parent / "programs" / program_id / "backups" / "narratives" / f"issue_{issue_number:03d}"
+        backups_root = programs_root / program_id / "backups" / "narratives" / f"issue_{issue_number:03d}"
+        _require_contained(backups_root, program_dir, "Narrative backups")
         if not backups_root.exists():
             return ()
-    return tuple(sorted(path for path in backups_root.iterdir() if path.is_dir()))
+    paths = tuple(backups_root.iterdir())
+    for path in paths:
+        _require_contained(path, program_dir, "Narrative backup")
+    return tuple(sorted(path for path in paths if path.is_dir()))
 
 
 def _next_issue_number(archive_index: ArchiveIndex) -> int:
@@ -640,8 +776,11 @@ def _resolve_default_issue_number(
     program_id: str,
     reports_root: Path,
     archive_root: Path,
+    programs_root: Path | None = None,
 ) -> int:
-    narratives_root = reports_root.parent / "programs" / program_id / "narratives"
+    programs_root = programs_root if programs_root is not None else reports_root.parent / "programs"
+    narratives_root = programs_root / program_id / "narratives"
+    _require_contained(narratives_root, programs_root, "Narrative directory")
     latest_issue_with_proposals: int | None = None
     if narratives_root.exists():
         for path in narratives_root.glob("issue_*/proposals.jsonl"):
@@ -661,17 +800,22 @@ def _resolve_default_undo_issue_number(
     program_id: str,
     reports_root: Path,
     archive_root: Path,
+    programs_root: Path | None = None,
 ) -> int:
-    program_dir = reports_root.parent / "programs" / program_id
+    programs_root = programs_root if programs_root is not None else reports_root.parent / "programs"
+    program_dir = programs_root / program_id
+    _require_contained(program_dir, programs_root, "Program folder")
     backups_roots = (
         program_dir / "runtime" / "backups" / "narratives",
         program_dir / "backups" / "narratives",
     )
     latest_issue_with_backups: int | None = None
     for backups_root in backups_roots:
+        _require_contained(backups_root, program_dir, "Narrative backups")
         if not backups_root.exists():
             continue
         for path in backups_root.glob("issue_*"):
+            _require_contained(path, program_dir, "Narrative backup issue")
             if not path.is_dir():
                 continue
             if not any(child.is_dir() for child in path.iterdir()):
@@ -688,6 +832,7 @@ def _resolve_default_undo_issue_number(
         program_id=program_id,
         reports_root=reports_root,
         archive_root=archive_root,
+        programs_root=programs_root,
     )
 
 
