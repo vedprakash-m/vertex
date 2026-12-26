@@ -4232,6 +4232,7 @@ dependencies = [
     { name = "rich" },
     { name = "soupsieve" },
     { name = "typer" },
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
 
 [package.optional-dependencies]
@@ -4295,6 +4296,7 @@ requires-dist = [
     { name = "soupsieve", specifier = ">=4.0" },
     { name = "tiktoken", marker = "extra == 'ai'", specifier = ">=0.7.0" },
     { name = "typer", specifier = ">=0.12.3,<0.26" },
+    { name = "tzdata", marker = "sys_platform == 'win32'", specifier = ">=2026.6" },
 ]
 provides-extras = ["dev", "ai", "ai-local", "m365", "kusto", "render"]
 

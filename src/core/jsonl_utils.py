@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timezone
 from fnmatch import fnmatch
 from glob import escape
@@ -83,7 +83,10 @@ def jsonl_checksum_matches(path: Path, checksum_path: Path) -> bool | None:
     return stored == compute_file_checksum(path)
 
 
-def append_jsonl_line(path: Path, line: str, *, max_bytes: int | None = None) -> bool:
+def append_jsonl_line(
+    path: Path, line: str, *, max_bytes: int | None = None,
+    keep_all: Callable[[Sequence[Path]], bool] | None = None,
+) -> bool:
     """Atomic append of a single JSONL line with file locking and checksum.
 
     When ``max_bytes`` is set and the current file size already exceeds the
@@ -97,7 +100,7 @@ def append_jsonl_line(path: Path, line: str, *, max_bytes: int | None = None) ->
     """
     rotated = False
     if max_bytes is not None:
-        rotated = rotate_jsonl_if_oversize(path, max_bytes)
+        rotated = rotate_jsonl_if_oversize(path, max_bytes, keep_all=keep_all)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
         portalocker.lock(handle, portalocker.LOCK_EX)
@@ -191,6 +194,7 @@ def rotate_jsonl_if_oversize(
     max_bytes: int,
     *,
     retain: int = DEFAULT_MAX_ROTATED_FILES,
+    keep_all: Callable[[Sequence[Path]], bool] | None = None,
 ) -> bool:
     """Rotate ``path`` to ``<dir>/rotated/<stem>.<ts>.<n>.jsonl`` if oversize.
 
@@ -202,7 +206,8 @@ def rotate_jsonl_if_oversize(
     The rotation is atomic at the filesystem level (``os.replace``), and the
     rotated file is the *original* with all of its appended lines, so the
     next write starts from an empty file. Files pruned by retention are not
-    preserved for forensics or replay.
+    preserved for forensics or replay. Nothing is pruned when ``keep_all``
+    returns true for the rotated segments.
     """
     if max_bytes <= 0:
         raise ValueError("max_bytes must be a positive integer.")
@@ -236,6 +241,8 @@ def rotate_jsonl_if_oversize(
     rotated_for_stem = list_rotated_jsonl_paths(rotated_dir, stem=escape(path.stem))
     if len(rotated_for_stem) > retain:
         previous = [entry for entry in rotated_for_stem if entry != rotated_path]
+        if keep_all is not None and keep_all(rotated_for_stem):
+            return True
         for stale in previous[: len(rotated_for_stem) - retain]:
             stale.unlink(missing_ok=True)
     return True

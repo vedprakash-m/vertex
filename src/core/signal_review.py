@@ -41,11 +41,21 @@ def effective_review_policy(signal: Signal) -> ReviewPolicy:
     return default_review_policy(signal)
 
 
+def reviewed_by_person(decision: SignalReviewDecision | None) -> bool:
+    return decision is not None and decision.reviewed_by.strip() not in {"", "system", "auto_enforcement"}
+
+
+def _waits_for_person(signal: Signal, decision: SignalReviewDecision | None) -> bool:
+    return (signal.metadata or {}).get("label_unverified") is True and not reviewed_by_person(decision)
+
+
 def signal_is_approved_for_evidence(
     signal: Signal,
     review_states: dict[str, SignalReviewDecision],
 ) -> bool:
     decision = review_states.get(signal.id)
+    if _waits_for_person(signal, decision):
+        return False
     if decision is not None:
         return decision.decision == "approved"
     effective = effective_review_policy(signal)
@@ -58,6 +68,8 @@ def signal_needs_review(
     review_states: dict[str, SignalReviewDecision],
 ) -> bool:
     decision = review_states.get(signal.id)
+    if _waits_for_person(signal, decision):
+        return True
     if decision is not None:
         return decision.decision == "deferred"
     return effective_review_policy(signal) == ReviewPolicy.PENDING
@@ -87,7 +99,7 @@ def compute_auto_approval_policies(
     total_by_source: dict[str, int] = defaultdict(int)
     for sig in signals:
         decision = review_states.get(sig.id)
-        if decision is not None:
+        if decision is not None and decision.batch_id is None and not _waits_for_person(sig, decision):
             total_by_source[sig.source] += 1
             if decision.decision == "approved":
                 approvals_by_source[sig.source] += 1
@@ -100,7 +112,7 @@ def compute_auto_approval_policies(
             continue
         rate = approvals_by_source.get(source, 0) / total
         current = effective_review_policy(sig)
-        if rate >= ceiling_rate and current == ReviewPolicy.PENDING:
+        if rate >= ceiling_rate and current == ReviewPolicy.PENDING and not _waits_for_person(sig, review_states.get(sig.id)):
             recommendations[sig.id] = ReviewPolicy.AUTO_APPROVED
         elif rate <= floor_rate and current == ReviewPolicy.AUTO_APPROVED:
             recommendations[sig.id] = ReviewPolicy.PENDING

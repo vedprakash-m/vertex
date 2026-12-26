@@ -1100,6 +1100,7 @@ class SignalReviewDecision:
     reviewed_by: str
     note: str | None = None
     record_type: Literal["review"] = "review"
+    batch_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

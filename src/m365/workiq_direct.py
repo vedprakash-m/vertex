@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 import json
 from queue import Empty, Queue
 import re
@@ -28,6 +28,10 @@ class DirectFetchError(RuntimeError):
 
 _ID = re.compile(r"^[A-Za-z0-9_+-]{1,512}={0,2}$")
 _TERM = re.compile(r"^[A-Za-z0-9 _.,:+@-]{1,120}$")
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_BOUND = " AND received>="
+_SEARCH_OPERATOR = re.compile(r"\b(?:AND|OR|NOT|NEAR|ONEAR|XRANK|WORDS)\b")
+_ENCRYPTION_FLAGS = {"encryptionEnabled", "isEncrypted", "encrypted", "encryption"}
 _OPTIONS = {"$select", "$filter", "$search", "$top", "startDateTime", "endDateTime"}
 _EVENT = "/me/events/{id}/instances"
 _FIELDS = {
@@ -61,7 +65,32 @@ def _term(value: str) -> str:
 
 def _search_text(value: str) -> str:
     # Search ignores this punctuation, so names that contain it stay searchable under the strict character list.
-    return _term(re.sub(r" *[][()/&][][ ()/&]*", " ", value).strip(" ") if isinstance(value, str) else value)
+    if not isinstance(value, str):
+        return _term(value)
+    plain = re.sub(r" *[\[\]()/&:][\[\]()/&: ]*", " ", value).strip(" ")
+    return _term(_SEARCH_OPERATOR.sub(lambda match: match.group().lower(), plain))
+
+
+def _received_since(value: object) -> str:
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value.isoformat()
+    if not isinstance(value, str) or not _DATE.fullmatch(value):
+        raise DirectFetchError("invalid_search")
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        raise DirectFetchError("invalid_search") from None
+
+
+def _mail_search(value: str) -> str:
+    if not isinstance(value, str) or not value.startswith('"') or not value.endswith('"'):
+        raise DirectFetchError("invalid_search")
+    term, separator, since = value[1:-1].partition(_BOUND)
+    if not separator or not _term(term) or _received_since(since) != since:
+        raise DirectFetchError("invalid_search")
+    if _search_text(term) != term:
+        raise DirectFetchError("invalid_search")
+    return term
 
 
 def _time(value: str) -> str:
@@ -116,10 +145,10 @@ def calendar_path(start: str, end: str, limit: int = 10) -> FetchRequest:
     }), authority=_FETCH_REQUEST)
 
 
-def mail_path(term: str, limit: int = MAIL_PAGE_SIZE) -> FetchRequest:
+def mail_path(term: str, received_since: date | str, limit: int = MAIL_PAGE_SIZE) -> FetchRequest:
     if not 1 <= limit <= MAIL_PAGE_SIZE:
         raise DirectFetchError("invalid_limit")
-    return FetchRequest("/me/messages?" + _query({"$search": f'"{_search_text(term)}"', "$select": _FIELDS["mail"], "$top": str(limit)}),
+    return FetchRequest("/me/messages?" + _query({"$search": f'"{_search_text(term)}{_BOUND}{_received_since(received_since)}"', "$select": _FIELDS["mail"], "$top": str(limit)}),
                         authority=_FETCH_REQUEST)
 
 
@@ -144,9 +173,9 @@ def _options(path: str) -> tuple[str, dict[str, str]]:
     if options.get("$top") not in {str(i) for i in range(1, 51)}:
         raise DirectFetchError("invalid_limit")
     if parsed.path == "/me/messages":
-        if "$search" not in options or not options["$search"].startswith('"') or not options["$search"].endswith('"'):
-            raise DirectFetchError("invalid_search")
-        _term(options["$search"][1:-1])
+        _mail_search(options.get("$search", ""))
+        if int(options["$top"]) > MAIL_PAGE_SIZE:
+            raise DirectFetchError("invalid_limit")
         if "$filter" in options or "startDateTime" in options or "endDateTime" in options:
             raise DirectFetchError("invalid_option")
     else:
@@ -211,7 +240,6 @@ def _sender(value: Any) -> str | None:
 def _label_state(labels: Any, *, nested: bool = False) -> str | None:
     if labels is _ABSENT:
         return None
-    flags = {"encryptionEnabled", "isEncrypted", "encrypted", "encryption"}
     names = {"name", "displayName"}
     bare_wrapper = isinstance(labels, dict)
     if bare_wrapper:
@@ -224,7 +252,7 @@ def _label_state(labels: Any, *, nested: bool = False) -> str | None:
             unknown = True
             continue
         values = [label[key] for key in names & label.keys()]
-        encryption = [label[key] for key in flags & label.keys()]
+        encryption = [label[key] for key in _ENCRYPTION_FLAGS & label.keys()]
         if any(flag is True for flag in encryption) or any(
             isinstance(name, str) and "highly confidential" in name.casefold() for name in values
         ):
@@ -238,7 +266,7 @@ def _label_state(labels: Any, *, nested: bool = False) -> str | None:
             state = _label_state(label["labels"], nested=True)
             if state == "restricted_label":
                 return state
-            if (state is not None or label.keys() - flags - _LABEL_RESOURCE_KEYS - {"labels"}
+            if (state is not None or label.keys() - _ENCRYPTION_FLAGS - _LABEL_RESOURCE_KEYS - {"labels"}
                     or ((not bare_wrapper or _LABEL_RESOURCE_KEYS & label.keys()) and not (
                         isinstance(label.get("resourcePath"), str) and label["resourcePath"]
                         and label.get("resolution") == "resolved"
@@ -373,24 +401,20 @@ def unwrap_fetch(payload: Any, *, calendar: bool | None = None) -> FetchPage:
         is_calendar = calendar if calendar is not None else any(key in record for key in ("seriesMasterId", "organizer", "start", "end", "occurrenceId"))
         mapped = project_record(record, calendar=is_calendar)
         restriction = _restriction(label, _label_state(record.get("sensitivityLabels", _ABSENT)))
-        if restriction:
+        if any(record.get(key) is True for key in _ENCRYPTION_FLAGS):
+            restriction = "restricted_label"
+        if restriction == "unknown_label" and not is_calendar:
+            mapped["labelUnverified"] = True
+        elif restriction:
             mapped["_direct_discard"] = restriction
+        elif not is_calendar and "sensitivityLabels" not in row and "sensitivityLabels" not in record:
+            mapped["labelUnverified"] = True
         records.append(mapped)
     return FetchPage(records, data.get("@odata.nextLink"))
 
 
-def _ends_before(page: FetchPage, start: datetime | None) -> bool:
-    if start is None:
-        return False
-    start -= timedelta(days=1)  # Search sorts by sent time; delivery can be later.
-    times = [datetime.fromisoformat(value.replace("Z", "+00:00")) for record in page.records
-             if isinstance(value := record.get("receivedDateTime"), str)]
-    return bool(times) and all(value.tzinfo is not None and value < start for value in times)
-
-
 def fetch_pages(session: Any, requests: Sequence[tuple[str, FetchRequest]], *,
-                budget: WorkIQRunBudget | None, page_limit: int,
-                start: datetime | None = None) -> Iterator[tuple[str, FetchPage]]:
+                budget: WorkIQRunBudget | None, page_limit: int) -> Iterator[tuple[str, FetchPage]]:
     """Read pages in turn, bounded by pages and time. The call limit is for questions, not for these reads."""
     pending: deque[tuple[str, FetchRequest, str | None, set[tuple[str, tuple[tuple[str, str], ...]]]]] = deque(
         (term, path, None, set()) for term, path in requests
@@ -414,20 +438,19 @@ def fetch_pages(session: Any, requests: Sequence[tuple[str, FetchRequest]], *,
             raise
         pages += 1
         yield term, page
-        if page.next_link is not None and not _ends_before(page, start):
+        if page.next_link is not None:
             pending.append((term, path, page.next_link, seen))
 
 
 def discovery_fetch(session: Any, path: FetchRequest | Sequence[tuple[str, FetchRequest]], bridge: Any,
                     counts: dict[str, int] | None, *,
-                    page_limit: int | None = None,
-                    start: datetime | None = None) -> tuple[list[dict[str, Any]], str | None]:
+                    page_limit: int | None = None) -> tuple[list[dict[str, Any]], str | None]:
     budget = getattr(bridge, "budget", None)
     requests = (("", path),) if isinstance(path, FetchRequest) else path
     records: list[dict[str, Any]] = []
     try:
         for _, page in fetch_pages(session, requests, budget=budget if isinstance(budget, WorkIQRunBudget) else None,
-                                   page_limit=50 if page_limit is None else page_limit, start=start):
+                                   page_limit=50 if page_limit is None else page_limit):
             if counts is not None:
                 counts["received"] = counts.get("received", 0) + len(page.records)
                 counts["pages"] = counts.get("pages", 0) + 1
@@ -661,7 +684,7 @@ class WorkIQDirectSession:
         now = self.clock()
         if now >= end:
             raise DirectFetchError("timeout")
-        if budget is not None and budget.reserve_call() is None:
+        if budget is not None and budget.past_deadline():
             raise DirectFetchError("stopped_by_limit")
         self._id += 1
         end = min(end, now + self.call_timeout)

@@ -49,6 +49,8 @@ def _census_program(program_id: str) -> dict[str, Any]:
     sys.path.insert(0, str(REPO_ROOT))
 
     from src.core.program_fact_store import load_program_facts
+    from src.core.journal import read_review_log
+    from src.core.models_v2 import SignalReviewDecision
     from src.core.store_factory import build_signal_store_for_program_id
 
     result: dict[str, Any] = {
@@ -75,28 +77,16 @@ def _census_program(program_id: str) -> dict[str, Any]:
 
     # --- Review decision census ---
     try:
-        review_log_path = PROGRAMS_ROOT / program_id / "journal" / "reviews.jsonl"
-        if review_log_path.exists():
-            decisions: dict[str, int] = {"approved": 0, "dismissed": 0, "deferred": 0}
-            seen_signal_ids: set[str] = set()
-            for line in review_log_path.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    record = json.loads(line)
-                    sid = record.get("signal_id", "")
-                    decision = record.get("decision", "")
-                    if sid and decision in decisions:
-                        seen_signal_ids.add(sid)
-                        decisions[decision] += 1
-                except json.JSONDecodeError:
-                    pass
-            result["review_decisions"].update(decisions)
-            # Pending = total signals - those with a review decision
-            total_sigs = result["signals"].get("total", 0)
-            reviewed = len(seen_signal_ids)
-            result["review_decisions"]["pending"] = max(0, total_sigs - reviewed)
+        decisions: dict[str, int] = {"approved": 0, "dismissed": 0, "deferred": 0}
+        seen_signal_ids: set[str] = set()
+        for entry in read_review_log(program_id, programs_root=PROGRAMS_ROOT):
+            if isinstance(entry, SignalReviewDecision):
+                seen_signal_ids.add(entry.signal_id)
+                decisions[entry.decision] += 1
+        result["review_decisions"].update(decisions)
+        total_sigs = result["signals"].get("total", 0)
+        reviewed = len(seen_signal_ids)
+        result["review_decisions"]["pending"] = max(0, total_sigs - reviewed)
     except Exception as exc:
         result["review_decisions"]["error"] = str(exc)
 

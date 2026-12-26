@@ -4987,6 +4987,8 @@ def _reroute_low_confidence_registry_artifacts(
         if expired():
             return observed_signals
         observe_keyword_routing(decision)
+        if decision.confidence <= 0:
+            continue
         rerouted_workstream_id = decision.workstream_id or artifact.inferred_workstream
         rerouted_workstreams_by_thread_id[artifact.thread_id] = rerouted_workstream_id
         rerouted_artifacts.append(
@@ -5240,8 +5242,9 @@ def _signals_from_workiq_payload(
                 recent_rejected_signals=recent_rejected_signals,
                 recent_reassign_corrections=recent_reassign_corrections,
             )
-            workstream_id = decision.workstream_id
-            routed_workstream_id = decision.workstream_id
+            if decision.confidence > 0:
+                workstream_id = decision.workstream_id
+                routed_workstream_id = decision.workstream_id
         if workstream_id is None:
             workstream_id = default_workstream_id
         sender = _workiq_sender(record)
@@ -5296,6 +5299,8 @@ def _signals_from_workiq_payload(
             }
             if source_type == "transcript" and timestamp is not None and timestamp.date() < as_of.date():
                 metadata["backfill"] = True
+            if record.get("labelUnverified") is True:
+                metadata["label_unverified"] = True
             text = (
                 _build_workiq_signal_text(source_type=source_type, subject=subject, preview=preview)
                 if len(fragments) == 1

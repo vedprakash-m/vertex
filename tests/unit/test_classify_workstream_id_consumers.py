@@ -131,14 +131,15 @@ def test_build_report_against_real_repo_matches_bl_f2_reconnaissance_counts() ->
     disappeared entirely, since the new expression only references the
     plural `.workstream_ids` field. That drops the file out of this
     script's `.workstream_id\\b`-pattern count. The current implementation
-    checkpoint has 119 files: `gather_workiq_direct.py` reads the workstream of a
+    checkpoint has 120 files: `group_review.py` lists the workstream of a pending
+    record, `gather_workiq_direct.py` reads the workstream of a
     planned mail or meeting query, not of a Signal, and `report_detail.py` now reads the workstream of a
     scorecard dimension and an action, not of a Signal. It had 117 after RELO-W4.11v retires the legacy
     `context_gap_reply.py` writer's target workstream lookup. Moving WorkIQ
     signal deduplication into the already-matched `gather_workiq_helpers.py`
-    raises the number also importing `Signal` to 40; the AI local router
+    raises the number also importing `Signal` to 40, and `group_review.py` to 41; the AI local router
     registry adds a separate non-Signal consumer. Further drift may
     reflect a codebase change or a regression in the classification logic."""
     report = build_report()
-    assert report["total_files_with_matches"] == 119
-    assert report["signal_importing_file_count"] == 40
+    assert report["total_files_with_matches"] == 120
+    assert report["signal_importing_file_count"] == 41

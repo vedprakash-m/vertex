@@ -2768,6 +2768,7 @@ def _build_workstream_data(
     program_id: str | None = None,
     programs_root: Path = PROGRAMS_ROOT,
     source_footnotes: dict[str, str] | None = None,
+    issue_day: date | None = None,
 ) -> tuple[WorkstreamData, ...]:
     resolved_edition_type = edition_type or EditionType.from_string(bundle.config.edition.type)
     resolved_eta_forecasts = eta_forecasts or {}
@@ -2783,7 +2784,8 @@ def _build_workstream_data(
             workstream_significant_findings=_workstream_significant_findings,
             cascade_messages_for_section=_cascade_messages_for_section,
             continuity_packet_eta_label=_continuity_packet_eta_label, eta_forecasts=resolved_eta_forecasts,
-            source_footnotes=resolved_source_footnotes, programs_root=programs_root,
+            source_footnotes=resolved_source_footnotes, overrides_document=overrides_document,
+            programs_root=programs_root, issue_day=issue_day,
         )
 
     if _is_continuity_layout(bundle):
@@ -2796,6 +2798,7 @@ def _build_workstream_data(
             scorecard_packets=scorecard_packets, overrides_document=overrides_document, workstream_blurbs=workstream_blurbs,
             dependency_cascades=dependency_cascades, review_status=review_status, evidence_by_item=evidence_by_item,
             item_urls=item_urls, items=items, eta_forecasts=resolved_eta_forecasts, source_footnotes=resolved_source_footnotes,
+            issue_day=issue_day,
         )
         return _attach_kpi_tiles_to_workstreams(
             _attach_chapter_next_steps(bundle, resolved_edition_type, chapter_rows, build_detail(detail_sections)),
@@ -2827,6 +2830,7 @@ def _build_workstream_data(
                 chapters=chapter_surface_chapters,
                 eta_forecasts=resolved_eta_forecasts,
                 source_footnotes=resolved_source_footnotes,
+                issue_day=issue_day,
             )
             chapter_dependency_cascades: dict[str, tuple[str, ...]] = {}
             for chapter in chapter_surface_chapters:
@@ -2947,15 +2951,17 @@ def _attach_chapter_next_steps(bundle, edition_type, chapter_rows, detail_rows):
             if dimension is not None and dimension.risk == RiskLevel.HIGH and dimension.next_step:
                 steps.append((dimension.title, dimension.next_step))
                 dimension_steps[binding] = dimension.next_step
+                dimension_notes[binding] = dimension.note
                 if dimension.note:
-                    dimension_notes[binding] = dimension.note
                     notes.append((dimension.title, dimension.note))
         if not steps:
             result.append(row)
             continue
         text = "\n".join(f"{title}: {step}" for title, step in steps)
         note = "; ".join(f"{title}: {value}" for title, value in notes) if named and notes else next(iter(dimension_notes.values()), None)
-        result.append(replace(row, next_step=text, note=note if named else note or getattr(row, "note", None),
+        if not named and not dimension_notes:
+            note = getattr(row, "note", None)
+        result.append(replace(row, next_step=text, note=note,
                               dimension_steps=dimension_steps, dimension_notes=dimension_notes))
     return tuple(result)
 
@@ -3160,6 +3166,7 @@ def _build_continuity_workstream_data(
     chapters: tuple[Any, ...] | None = None,
     eta_forecasts: dict[int, ETAForecast] | None = None,
     source_footnotes: dict[str, str] | None = None,
+    issue_day: date | None = None,
 ) -> tuple[WorkstreamData, ...]:
     del dependency_cascades, item_urls
     return _build_continuity_workstream_data_impl(
@@ -3179,6 +3186,7 @@ def _build_continuity_workstream_data(
         chapters=chapters,
         eta_forecasts=eta_forecasts,
         source_footnotes=source_footnotes,
+        issue_day=issue_day,
     )
 
 
@@ -3196,6 +3204,7 @@ def _build_continuity_render_data(
     items: tuple[WorkItem, ...],
     item_urls: dict[int, str],
     eta_forecasts: dict[int, ETAForecast],
+    issue_day: date | None = None,
 ) -> ContinuityRenderData | None:
     return _build_continuity_render_data_impl(
         bundle=bundle,
@@ -3210,6 +3219,7 @@ def _build_continuity_render_data(
         eta_forecasts=eta_forecasts,
         slice_contracts=_slice_contract_map(bundle),
         order_dimensions=_order_continuity_dimensions,
+        issue_day=issue_day,
     )
 
 

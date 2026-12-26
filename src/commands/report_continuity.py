@@ -17,6 +17,7 @@ from src.core.overrides_store import OverridesDocument
 from src.core.slice_contract_loader import SliceContract
 from src.core.view_models import Citation, ContinuityBandCell, ContinuityBandData, ContinuityChapterData, ContinuityChapterRowData, ContinuityJumpLink, ContinuityRenderData
 from src.core.view_models import DimensionRisk, ScorecardData, Top3Item, WorkstreamData
+from src.commands.report_detail import _append_eta_forecast_annotation, _next_step_and_note
 
 
 @dataclass(frozen=True, slots=True)
@@ -364,6 +365,7 @@ def _build_continuity_workstream_data(
     chapters: tuple[ChapterDefinition, ...] | None = None,
     eta_forecasts: dict[int, ETAForecast] | None = None,
     source_footnotes: dict[str, str] | None = None,
+    issue_day: date | None = None,
 ) -> tuple[WorkstreamData, ...]:
     assert bundle.chapter_contract is not None
     forecast_lookup = eta_forecasts or {}
@@ -449,6 +451,7 @@ def _build_continuity_workstream_data(
                 eta_label=_append_eta_forecast_annotation(
                     _continuity_eta_label(primary_item) if primary_item is not None else None,
                     forecast_lookup.get(primary_item.id) if primary_item is not None else None,
+                    issue_day=issue_day,
                 ),
                 summary=chapter_note,
                 ado_query_url=chapter_ado_query_url,
@@ -535,6 +538,7 @@ def _build_continuity_render_data(
     eta_forecasts: dict[int, ETAForecast],
     slice_contracts: dict[tuple[str, str], SliceContract],
     order_dimensions: Callable[[tuple[DimensionRisk, ...], str], tuple[DimensionRisk, ...]],
+    issue_day: date | None = None,
 ) -> ContinuityRenderData | None:
     if not _is_continuity_layout(bundle):
         return None
@@ -605,7 +609,9 @@ def _build_continuity_render_data(
             packet = scorecard_packets.get(dim_binding[0], {}).get(dim_binding[1])
             model = model_lookup.get(dim_binding)
             next_step = getattr(workstream, "dimension_steps", {}).get(dim_binding)
-            note = getattr(workstream, "dimension_notes", {}).get(dim_binding) or (getattr(model, "note", None) if model is not None else None)
+            dimension_notes = getattr(workstream, "dimension_notes", {})
+            note = dimension_notes.get(dim_binding) if dim_binding in dimension_notes else (getattr(model, "note", None) if model is not None else None)
+            next_step, note = _next_step_and_note(next_step, note)
             if packet is None or model is None or (packet.total_items == 0 and not next_step):
                 continue
             slice_contract = slice_contracts.get(dim_binding)
@@ -622,6 +628,7 @@ def _build_continuity_render_data(
                     slice_contract=slice_contract,
                     next_step=next_step,
                     note=note,
+                    issue_day=issue_day,
                 )
             )
             row_number += 1
@@ -677,7 +684,9 @@ def _build_continuity_chapter_row(
     slice_contract: SliceContract | None,
     next_step: str | None = None,
     note: str | None = None,
+    issue_day: date | None = None,
 ) -> ContinuityChapterRowData:
+    next_step, note = _next_step_and_note(next_step, note)
     row_items = tuple(item_lookup[item_id] for item_id in packet.item_ids if item_id in item_lookup)
     primary_item = row_items[0] if row_items else None
     issue_text, approach_text = _build_continuity_row_copy(
@@ -694,6 +703,7 @@ def _build_continuity_chapter_row(
     eta_label = _append_eta_forecast_annotation(
         eta_base_label,
         eta_forecasts.get(primary_item.id) if primary_item is not None else None,
+        issue_day=issue_day,
     )
     return ContinuityChapterRowData(
         row_number=row_number,
@@ -805,16 +815,6 @@ def _continuity_eta_label(item: WorkItem) -> str | None:
     if iteration_label and target_label:
         return f"{iteration_label} - {target_label}"
     return target_label or iteration_label
-
-
-def _append_eta_forecast_annotation(base_label: str | None, forecast: ETAForecast | None) -> str | None:
-    if forecast is None:
-        return base_label
-    if forecast.display_annotation is None:
-        return base_label
-    if base_label is None:
-        return forecast.display_annotation
-    return f"{base_label} ({forecast.display_annotation})"
 
 
 def _continuity_packet_eta_label(

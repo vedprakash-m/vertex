@@ -99,6 +99,7 @@ from src.core.reviewer_renderer import ReviewerAnticipatedQuestion, ReviewerAtte
 from src.core.reviewer_renderer import ReviewerRenderer, ReviewerSectionData, ReviewerSimilarityBadge, ReviewerStatusChip
 from src.core.semantic_index import find_archive_similarity_match
 from src.core.signal_ranking import signal_source_family, sort_signals_for_ai_context
+from src.core.signal_review import signal_is_approved_for_evidence
 from src.core.snapshot_store import ARCHIVE_ROOT
 from src.core.store_factory import build_signal_store_for_program_id, build_trajectory_store_for_program_id
 from src.core.summary_store import load_summary
@@ -1780,7 +1781,7 @@ def _load_approved_signals_for_program(
         return tuple(
             signal
             for signal in signal_store.read(program_id, start=start, end=end)
-            if signal.id in approved_signal_ids
+            if signal.id in approved_signal_ids and signal_is_approved_for_evidence(signal, review_decisions)
         )
     except ValueError as error:
         log.warning("Skipping inbound signal sweep for program %s: %s", program_id, error)

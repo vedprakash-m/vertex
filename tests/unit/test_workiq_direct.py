@@ -27,7 +27,7 @@ def test_paths_refuse_injection_and_non_read_tools(tmp_path: Path) -> None:
             instances_path(value, "2026-12-24T00:00:00Z", "2026-12-25T00:00:00Z")
     for value in ("x\nbad", "x\"bad", "x'bad", "x\\bad", "x?bad", "x#bad"):
         with pytest.raises(DirectFetchError):
-            mail_path(value)
+            mail_path(value, "2026-12-23")
     session = _session(command=[sys.executable, "-c", "raise Exception()"])
     for tool in ("create_entity", "update_entity", "delete_entity", "do_action", "call_function", "ask", "retrieve", "unknown"):
         with pytest.raises(DirectFetchError):
@@ -39,7 +39,7 @@ def test_paths_refuse_injection_and_non_read_tools(tmp_path: Path) -> None:
 
 
 def test_next_link_is_an_exact_bounded_continuation() -> None:
-    base = mail_path("casey")
+    base = mail_path("casey", "2026-12-23")
     good = base + "&$skiptoken=opaque%2B%3D"
     assert next_path(base, good) == good
     with pytest.raises(DirectFetchError, match="invalid_cursor"):
@@ -103,8 +103,8 @@ def _server(tmp_path: Path, mode: str) -> list[str]:
 def test_session_waits_for_matching_ids(tmp_path: Path, mode: str) -> None:
     session = _session(command=_server(tmp_path, mode), start_timeout=10, call_timeout=10)
     try:
-        assert session.fetch(mail_path("casey")).records == [{"id": "native"}]
-        assert session.fetch(mail_path("owner")).records == [{"id": "native"}]
+        assert session.fetch(mail_path("casey", "2026-12-23")).records == [{"id": "native", "labelUnverified": True}]
+        assert session.fetch(mail_path("owner", "2026-12-23")).records == [{"id": "native", "labelUnverified": True}]
     finally:
         session.close()
 
@@ -114,7 +114,7 @@ def test_session_discards_failures(tmp_path: Path, mode: str) -> None:
     session = _session(command=_server(tmp_path, mode), start_timeout=4 if mode == "timeout" else 10, call_timeout=10)
     try:
         with pytest.raises(DirectFetchError):
-            session.fetch(mail_path("casey"))
+            session.fetch(mail_path("casey", "2026-12-23"))
         assert (session.process is None) if mode != "error" else (session.process is not None)
     finally:
         session.close()
@@ -123,9 +123,9 @@ def test_session_discards_failures(tmp_path: Path, mode: str) -> None:
 def test_failed_second_page_is_incomplete(tmp_path: Path) -> None:
     session = _session(command=_server(tmp_path, "paging"), start_timeout=10, call_timeout=10)
     try:
-        assert session.fetch(mail_path("casey")).next_link is not None
+        assert session.fetch(mail_path("casey", "2026-12-23")).next_link is not None
         with pytest.raises(DirectFetchError):
-            session.fetch(next_path(mail_path("casey"), session.fetch(mail_path("casey")).next_link))
+            session.fetch(next_path(mail_path("casey", "2026-12-23"), session.fetch(mail_path("casey", "2026-12-23")).next_link))
     finally:
         session.close()
 
@@ -134,13 +134,17 @@ def test_window_paths() -> None:
     assert "startDateTime=2026-12-24T00%3A00%3A00Z" in calendar_path("2026-12-24T00:00:00Z", "2026-12-25T00:00:00Z")
 
 
+def _label_outcome(record: dict) -> str | None:
+    return record.get("_direct_discard") or ("kept_unverified" if record.get("labelUnverified") else None)
+
+
 @pytest.mark.parametrize(("labels", "reason"), [([{"name": "Highly Confidential"}], "restricted_label"),
-    ([{"name": "ordinary", "encryptionEnabled": True}], "restricted_label"), ("bad", "unknown_label"),
+    ([{"name": "ordinary", "encryptionEnabled": True}], "restricted_label"), ("bad", "kept_unverified"),
     ([{"name": "ordinary"}], None)])
 def test_sensitivity_labels(labels: object, reason: str | None) -> None:
     result = unwrap_fetch({"isError": False, "structuredContent": {"results": [{"statusCode": 200,
         "sensitivityLabels": labels, "data": {"value": [{"id": "native"}]}}]}})
-    assert result.records[0].get("_direct_discard") == reason
+    assert _label_outcome(result.records[0]) == reason
 
 
 def test_direct_mail_filters_window_edges_and_keeps_failure() -> None:
@@ -239,7 +243,7 @@ def test_typed_paths_reject_invalid_windows_limits_and_options() -> None:
             calendar_path(start, end)
     for limit in (0, 26):
         with pytest.raises(DirectFetchError):
-            mail_path("casey", limit)
+            mail_path("casey", "2026-12-23", limit)
     for limit in (0, 51):
         with pytest.raises(DirectFetchError):
             calendar_path("2026-12-24T00:00:00Z", "2026-12-25T00:00:00Z", limit)
@@ -277,9 +281,9 @@ def test_adapter_refuses_invalid_entry_and_preserves_error_code() -> None:
 def test_output_limits_exact_ids_and_raw_path_safety(tmp_path: Path) -> None:
     session = _session(command=_server(tmp_path, "wrong"), max_line_bytes=8, max_buffer_bytes=16, max_queue=1)
     with pytest.raises(DirectFetchError, match="reply_too_large"):
-        session.fetch(mail_path("casey"))
+        session.fetch(mail_path("casey", "2026-12-23"))
     assert session.process is None
-    for path in (mail_path("casey") + "#", mail_path("casey") + "\\", mail_path("casey") + "\x01", mail_path("casey") + "é"):
+    for path in (mail_path("casey", "2026-12-23") + "#", mail_path("casey", "2026-12-23") + "\\", mail_path("casey", "2026-12-23") + "\x01", mail_path("casey", "2026-12-23") + "é"):
         with pytest.raises(DirectFetchError):
             session.fetch(path)
     assert session._valid_id(True) is False and session._valid_id("2") is False and session._valid_id(2) is True
@@ -289,9 +293,9 @@ def test_labels_absent_null_unknown_and_envelope_restriction_wins() -> None:
     def result(envelope: dict, record: dict) -> dict:
         return unwrap_fetch({"isError": False, "structuredContent": {"results": [{"statusCode": 200,
             "data": {"value": [record]}, **envelope}]}}).records[0]
-    assert "_direct_discard" not in result({}, {})
-    assert result({"sensitivityLabels": None}, {})["_direct_discard"] == "unknown_label"
-    assert result({}, {"sensitivityLabels": None})["_direct_discard"] == "unknown_label"
+    assert result({}, {})["labelUnverified"] is True
+    assert result({"sensitivityLabels": None}, {})["labelUnverified"] is True
+    assert result({}, {"sensitivityLabels": None})["labelUnverified"] is True
     assert result({"sensitivityLabels": [{"name": "Highly Confidential"}]}, {"sensitivityLabels": "bad"})["_direct_discard"] == "restricted_label"
     assert result({"sensitivityLabels": [{"name": "ordinary", "encrypted": False, "encryptionEnabled": True}]}, {})["_direct_discard"] == "restricted_label"
 
@@ -367,7 +371,7 @@ def test_provider_error_in_valid_envelope_is_not_transport_failure(tmp_path: Pat
     session = _session(command=_server(tmp_path, "error"), start_timeout=10, call_timeout=10)
     try:
         with pytest.raises(DirectFetchError) as exc:
-            session.fetch(mail_path("casey"))
+            session.fetch(mail_path("casey", "2026-12-23"))
         assert (exc.value.reason, exc.value.status, exc.value.code) == ("provider_error", 400, "BadRequest")
         assert session.process is not None
     finally:
@@ -452,14 +456,14 @@ def test_startup_is_timed_but_not_metered_as_a_call(tmp_path: Path) -> None:
     budget = WorkIQRunBudget(10, 600)
     session = _session(command=_server(tmp_path, "slow"), start_timeout=10, call_timeout=10)
     try:
-        session.fetch(mail_path("casey"), budget=budget)
-        assert budget.calls_made == 1
+        session.fetch(mail_path("casey", "2026-12-23"), budget=budget)
+        assert budget.calls_made == 0
     finally:
         session.close()
     failed = _session(command=_server(tmp_path, "timeout"), start_timeout=.1, call_timeout=10)
     failed_budget = WorkIQRunBudget(10, 600)
     with pytest.raises(DirectFetchError):
-        failed.fetch(mail_path("casey"), budget=failed_budget)
+        failed.fetch(mail_path("casey", "2026-12-23"), budget=failed_budget)
     assert failed_budget.calls_made == 0
     failed.close()
 
@@ -491,7 +495,7 @@ def test_discovery_uses_structured_terms_and_window() -> None:
 
 def test_path_and_cursor_invalid_shapes_are_refused() -> None:
     from src.m365.workiq_direct import _options
-    base = mail_path("casey")
+    base = mail_path("casey", "2026-12-23")
     bad = ["/me/messages?bad", "/me/messages?$search=x&$top=2", "/me/messages?$search=%22casey%22&$top=0",
            "/me/messages?$search=%22casey%22&$select=bad&$top=2", base.replace("$top=10", "$top=0"),
            base + "&$filter=x", base + "&$skip=", base + "&$skip=bad",
@@ -543,13 +547,13 @@ def test_discovery_page_limits_and_rejections() -> None:
         def fetch(self, path: str, **kwargs: object) -> FetchPage:
             return FetchPage([{"id": "native", "_direct_discard": "unknown_label"}], path + "&$skip=1")
     counts = {}
-    records, reason = discovery_fetch(Session(), mail_path("casey"), object(), counts, page_limit=1)
+    records, reason = discovery_fetch(Session(), mail_path("casey", "2026-12-23"), object(), counts, page_limit=1)
     assert records == [] and reason == "stopped_by_limit" and counts["reason:unknown_label"] == 1
-    assert discovery_fetch(None, mail_path("casey"), object(), {}, page_limit=0) == ([], "stopped_by_limit")
+    assert discovery_fetch(None, mail_path("casey", "2026-12-23"), object(), {}, page_limit=0) == ([], "stopped_by_limit")
     class Loop(Session):
         def fetch(self, path: str, **kwargs: object) -> FetchPage:
             return FetchPage([], path + "&$skip=1" if "$skip" not in path else path.replace("$skip=1", "$skip=%31"))
-    assert discovery_fetch(Loop(), mail_path("casey"), object(), {}, page_limit=3)[1] == "invalid_cursor"
+    assert discovery_fetch(Loop(), mail_path("casey", "2026-12-23"), object(), {}, page_limit=3)[1] == "invalid_cursor"
 
 
 def test_adapter_errors_and_discovery_budget_branches() -> None:
@@ -566,12 +570,12 @@ def test_adapter_errors_and_discovery_budget_branches() -> None:
             if "bad" in path:
                 raise DirectFetchError("provider_error")
             return FetchPage([{"id": "native"}], "invalid" if "cursor" in path else None)
-    assert discovery_fetch(Session(), mail_path("casey"), object(), None) == ([{"id": "native"}], None)
-    assert discovery_fetch(Session(), mail_path("bad"), object(), None) == ([], "provider_error")
-    assert discovery_fetch(Session(), mail_path("cursor"), object(), None) == ([{"id": "native"}], "invalid_cursor")
+    assert discovery_fetch(Session(), mail_path("casey", "2026-12-23"), object(), None) == ([{"id": "native"}], None)
+    assert discovery_fetch(Session(), mail_path("bad", "2026-12-23"), object(), None) == ([], "provider_error")
+    assert discovery_fetch(Session(), mail_path("cursor", "2026-12-23"), object(), None) == ([{"id": "native"}], "invalid_cursor")
     budget = WorkIQRunBudget(1, 600)
     budget.started_at -= 600
-    assert discovery_fetch(Session(), mail_path("casey"), SimpleNamespace(budget=budget), None)[1] == "stopped_by_limit"
+    assert discovery_fetch(Session(), mail_path("casey", "2026-12-23"), SimpleNamespace(budget=budget), None)[1] == "stopped_by_limit"
 
 
 def test_session_cleanup_and_reader_failures_are_bounded(tmp_path: Path) -> None:
@@ -598,7 +602,7 @@ def test_session_cleanup_and_reader_failures_are_bounded(tmp_path: Path) -> None
     assert session.process is None
     session = _session(command=[str(tmp_path / "missing")], start_timeout=.1)
     with pytest.raises(DirectFetchError):
-        session.fetch(mail_path("casey"))
+        session.fetch(mail_path("casey", "2026-12-23"))
     assert session.start_failure
 
 
@@ -617,10 +621,10 @@ def test_reader_queue_and_invalid_json(tmp_path: Path, mode: str) -> None:
         session._write = write_then_let_replies_pile_up
     try:
         if mode == "badjson":
-            assert session.fetch(mail_path("casey")).records == [{"id": "native"}]
+            assert session.fetch(mail_path("casey", "2026-12-23")).records == [{"id": "native", "labelUnverified": True}]
         else:
             with pytest.raises(DirectFetchError):
-                session.fetch(mail_path("casey"))
+                session.fetch(mail_path("casey", "2026-12-23"))
     finally:
         session.close()
 
@@ -724,14 +728,14 @@ def test_session_defensive_cleanup_and_budget_paths(monkeypatch: pytest.MonkeyPa
     budget = WorkIQRunBudget(1, 600)
     budget.started_at -= 600
     with pytest.raises(DirectFetchError, match="stopped_by_limit"):
-        session._fetch(mail_path("casey"), monotonic() + 1, budget)
+        session._fetch(mail_path("casey", "2026-12-23"), monotonic() + 1, budget)
     with pytest.raises(DirectFetchError, match="timeout"):
-        session._fetch(mail_path("casey"), monotonic() - 1, None)
+        session._fetch(mail_path("casey", "2026-12-23"), monotonic() - 1, None)
 
 
 def test_path_and_cursor_edge_branches() -> None:
     from src.m365.workiq_direct import _options, _time
-    base = mail_path("casey")
+    base = mail_path("casey", "2026-12-23")
     for path in ("/me/messages?$search=%22casey%22&$select=bad&$top=2",
                  "/me/messages?$search=casey&$top=2",
                  "/me/messages?$search=%22casey%22&$select=id%2CconversationId%2CreceivedDateTime%2Csubject%2Csender%2CwebLink%2CbodyPreview&$top=2&$filter=x",
@@ -778,7 +782,7 @@ def test_buffer_limit_and_write_timeout(tmp_path: Path, monkeypatch: pytest.Monk
     from src.m365 import workiq_direct
     session = _session(command=_server(tmp_path, "slow"), max_buffer_bytes=1, start_timeout=10)
     with pytest.raises(DirectFetchError, match="reply_too_large"):
-        session.fetch(mail_path("casey"))
+        session.fetch(mail_path("casey", "2026-12-23"))
     session = WorkIQDirectSession()
     session.process = type("Process", (), {"stdin": object()})()
     monkeypatch.setattr(workiq_direct.AgencyBridge, "_write_stream_bounded", lambda *a, **k: False)
@@ -799,7 +803,7 @@ def test_remaining_safety_branches(monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises((DirectFetchError, ValueError)):
             _options(path)
     with pytest.raises(DirectFetchError):
-        next_path(mail_path("casey"), "/me/messages?bad")
+        next_path(mail_path("casey", "2026-12-23"), "/me/messages?bad")
     with pytest.raises(DirectFetchError):
         unwrap_fetch({"isError": True, "structuredContent": {"results": [{"statusCode": 400, "error": {"code": "BadRequest"}}]}})
     with pytest.raises(DirectFetchError):
@@ -807,17 +811,17 @@ def test_remaining_safety_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     session = WorkIQDirectSession()
     session._failed = True
     with pytest.raises(DirectFetchError):
-        session.fetch(mail_path("casey"))
+        session.fetch(mail_path("casey", "2026-12-23"))
     session = WorkIQDirectSession()
     session.phase_deadline = monotonic() - 1
     with pytest.raises(DirectFetchError):
         with monkeypatch.context() as patch:
             patch.setattr(workiq_direct.subprocess, "Popen", lambda *a, **k: pytest.fail("expired launch"))
-            session.fetch(mail_path("casey"))
+            session.fetch(mail_path("casey", "2026-12-23"))
     session = WorkIQDirectSession()
     session._lock.acquire()
     with pytest.raises(DirectFetchError):
-        session.fetch(mail_path("casey"), deadline=monotonic() + .01)
+        session.fetch(mail_path("casey", "2026-12-23"), deadline=monotonic() + .01)
     session._lock.release()
     class Process:
         stdin = stdout = stderr = None
@@ -870,8 +874,8 @@ def test_label_wrapper_and_conflicting_names_are_not_ignored() -> None:
     ([{"name": "Public", "displayName": "Highly Confidential", "id": "example"}], {}, "restricted_label"),
     ([{"displayName": "General", "isEncrypted": True}], {}, "restricted_label"),
     ([], {"encrypted": True}, "restricted_label"),
-    ([{"displayName": 123}], {}, "unknown_label"),
-    ([], {"resolution": None}, "unknown_label"),
+    ([{"displayName": 123}], {}, "kept_unverified"),
+    ([], {"resolution": None}, "kept_unverified"),
 ])
 def test_provider_envelope_with_list_of_resource_label_wrappers(labels, flag, expected):
     result = unwrap_fetch({"isError": False, "structuredContent": {"results": [{
@@ -881,7 +885,7 @@ def test_provider_envelope_with_list_of_resource_label_wrappers(labels, flag, ex
             {"resourcePath": "/value/1", "resolution": "resolved", "labels": []},
         ],
     }]}})
-    assert result.records[0].get("_direct_discard") == expected
+    assert _label_outcome(result.records[0]) == expected
 
 
 def test_resource_label_entries_apply_to_individual_mail_records():
@@ -897,16 +901,53 @@ def test_resource_label_entries_apply_to_individual_mail_records():
         page = unwrap_fetch({"isError": False, "structuredContent": {"results": [{
             "statusCode": 200, "data": {"value": rows}, "sensitivityLabels": entries,
         }]}}, calendar=False)
-        return [row.get("_direct_discard") for row in page.records]
+        return [_label_outcome(row) for row in page.records]
 
-    expected = ["restricted_label", "unknown_label", *[None] * 23]
+    expected = ["restricted_label", "kept_unverified", *[None] * 23]
     assert result() == expected
     entries.pop()
-    assert result() == [*expected[:-1], "unknown_label"]
+    assert result() == [*expected[:-1], "kept_unverified"]
     entries[1]["resourcePath"] = "/value/25"
-    assert result() == ["restricted_label", *["unknown_label"] * 24]
+    assert result() == ["restricted_label", *["kept_unverified"] * 24]
     entries[0]["resourcePath"] = "/value/00"
     assert result() == ["restricted_label"] * 25
+
+
+def test_unreadable_label_keeps_mail_marked_but_still_drops_meetings(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from src.commands import gather
+    from src.core.models_v2 import ADOConfig, M365Config, Program
+    from src.m365.agency_bridge import AgencyCapabilities
+
+    now = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
+
+    def fetch(path, **_):
+        rows = [{"id": name, "receivedDateTime": "2026-12-24T01:00:00Z", "subject": "casey update", "bodyPreview": name,
+                 "start": {"dateTime": "2026-12-24T01:00:00", "timeZone": "UTC"}} for name in ("open", "unreadable", "secret")]
+        labels = [{"resourcePath": "/value/0", "resolution": "resolved", "labels": [{"displayName": "General"}]},
+                  {"resourcePath": "/value/1", "resolution": "unavailable", "labels": []},
+                  {"resourcePath": "/value/2", "resolution": "resolved", "labels": [{"displayName": "Highly Confidential"}]}]
+        return unwrap_fetch({"isError": False, "structuredContent": {"results": [{
+            "statusCode": 200, "data": {"value": rows}, "sensitivityLabels": labels}]}}, calendar="messages" not in path)
+
+    def native_ids(plan):
+        monkeypatch.setattr(gather, "_build_workiq_query_plans", lambda **_: (plan,))
+        signals = gather._build_workiq_signals(
+            program=Program(schema_version="2.0", id="demo", name="Demo",
+                ado=ADOConfig(organization="org", project="One", area_paths=(), work_item_types=(), excluded_states=(),
+                              date_window_days=14), m365=M365Config(enabled=True)),
+            program_id="demo", as_of=now, items=(), workstreams=(),
+            bridge=SimpleNamespace(deadline_error=None, last_mcp_error=lambda: None,
+                                   probe=lambda: AgencyCapabilities(available=True, has_workiq=True)),
+            direct_session=SimpleNamespace(available=True, fetch=fetch), plan_receipt_sink=[])
+        return {row.metadata["native_message_id"]: row.metadata.get("label_unverified")
+                for row in signals if row.metadata and row.metadata.get("native_message_id")}
+
+    mail = native_ids(WorkIQQueryPlan("feedback_search:casey", direct_terms=("casey",)))
+    assert mail == {"open": None, "unreadable": True}
+    meetings = native_ids(WorkIQQueryPlan("meeting_series:casey", mcp_tool="calendar_gather", native_id="native"))
+    assert set(meetings) == {"open"}
 
 
 def test_resource_index_is_not_confused_by_duplicate_message_ids():
@@ -958,9 +999,9 @@ def test_plain_valid_path_cannot_be_sent(monkeypatch: pytest.MonkeyPatch) -> Non
     session = WorkIQDirectSession()
     monkeypatch.setattr(session, "_start", lambda *a: pytest.fail("untyped path reached transport"))
     with pytest.raises(DirectFetchError, match="invalid_path"):
-        session.fetch(str(mail_path("casey")))
+        session.fetch(str(mail_path("casey", "2026-12-23")))
     with pytest.raises(DirectFetchError, match="invalid_path"):
-        FetchRequest(str(mail_path("casey")), authority=object())
+        FetchRequest(str(mail_path("casey", "2026-12-23")), authority=object())
 
 
 def test_plan_page_cap_before_next_term_and_independent_cursors() -> None:
@@ -1008,7 +1049,7 @@ def test_mail_search_stops_at_the_window_and_at_the_deadline() -> None:
                 served.append(path)
                 now[0] += seconds_per_page
                 return FetchPage([{"id": f"m{len(served)}", "receivedDateTime": dates[len(served) - 1]}],
-                                 mail_path("casey") + f"&$skiptoken=page{len(served)}")
+                                 path.split("&$skiptoken")[0] + f"&$skiptoken=page{len(served)}" if len(served) < len(dates) else None)
 
         budget = WorkIQRunBudget(1, 600, clock=lambda: now[0])
         with budget.query_scope("feedback_search:casey"):
@@ -1019,7 +1060,7 @@ def test_mail_search_stops_at_the_window_and_at_the_deadline() -> None:
 
     dates = ["2026-12-23T00:00:00Z", "2026-12-16T12:00:00Z", "2026-12-20T00:00:00Z",
              "2026-12-01T00:00:00Z", "2026-11-30T00:00:00Z"]
-    assert run(dates, 1) == (4, 2, None, {})
+    assert run(dates, 1) == (5, 2, None, {})
     assert run(dates, 400) == (2, 1, "stopped_by_limit", {"feedback_search:casey": "cut_off"})
 
 
@@ -1044,12 +1085,12 @@ def test_timeout_during_a_read_is_recorded_as_cut_off() -> None:
 
 
 def test_mail_search_keeps_names_with_common_punctuation() -> None:
-    assert "%22casey%20owner%20acme%22" in mail_path("casey / owner acme")
-    assert "%22acme%20casey%20owner%22" in mail_path("acme (casey & owner)")
-    assert "%22acme%20update%22" in mail_path("[acme] update")
+    assert "%22casey%20owner%20acme%20AND%20received%3E%3D2026-12-23%22" in mail_path("casey / owner acme", "2026-12-23")
+    assert "%22acme%20casey%20owner%20AND%20received%3E%3D2026-12-23%22" in mail_path("acme (casey & owner)", "2026-12-23")
+    assert "%22acme%20update%20AND%20received%3E%3D2026-12-23%22" in mail_path("[acme] update", "2026-12-23")
     for value in ("()", 'casey" OR "owner', "casey\\"):
         with pytest.raises(DirectFetchError, match="invalid_term"):
-            mail_path(value)
+            mail_path(value, "2026-12-23")
 
 
 def test_empty_mail_page_finishes_as_a_candidate_search() -> None:
@@ -1130,7 +1171,7 @@ def test_duplicate_keys_are_refused_in_nested_reply(tmp_path: Path) -> None:
     )
     session = _session(command=[sys.executable, str(script)])
     with pytest.raises(DirectFetchError, match="protocol_error"):
-        session.fetch(mail_path("casey"))
+        session.fetch(mail_path("casey", "2026-12-23"))
     assert session.process is None
 
 

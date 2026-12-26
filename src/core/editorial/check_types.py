@@ -314,12 +314,21 @@ class CrossScopeConsistencyCheck:
                 )
             target_resolved = target_candidates[0]
 
-        target_text_lower = target_resolved.text.lower()
+        target_text = target_resolved.text
+        if check.skip_bullet_label:
+            label = re.escape(check.skip_bullet_label)
+            bullet_label = re.compile(
+                rf"^\s*[-*+]\s+(?:(?:__|\*\*)\s*{label}\s*:?[\s]*(?:__|\*\*)|{label}\s*[:\-])",
+                re.IGNORECASE,
+            )
+            target_text = "\n".join(line for line in target_text.splitlines() if not bullet_label.match(line))
+        target_text_lower = target_text.lower()
         missing: list[str] = []
         present: list[str] = []
 
         for value in extracted.values:
-            if value.lower() in target_text_lower:
+            if (re.search(rf"(?<!\w){re.escape(value)}(?!\w)", target_text, re.IGNORECASE) is not None
+                    if check.whole_words else value.lower() in target_text_lower):
                 present.append(value)
             else:
                 missing.append(value)

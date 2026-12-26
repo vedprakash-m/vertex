@@ -964,6 +964,8 @@ def _parse_persona_check(raw_check: dict[str, Any], *, persona_id: str, path: Pa
         target_scope=_optional_config_string(raw_check.get("target_scope")),
         require_all_in_target=bool(raw_check.get("require_all_in_target", False)),
         require_none_in_target=bool(raw_check.get("require_none_in_target", False)),
+        whole_words=bool(raw_check.get("whole_words", False)),
+        skip_bullet_label=_optional_config_string(raw_check.get("skip_bullet_label")),
         baseline_scope=_optional_config_string(raw_check.get("baseline_scope")),
         check_attributes=tuple(
             str(entry).strip() for entry in (raw_check.get("check_attributes") or ()) if str(entry).strip()

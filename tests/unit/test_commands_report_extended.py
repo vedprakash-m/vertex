@@ -2502,7 +2502,7 @@ def test_generate_report_draft_renders_dependency_cascade_in_v2_workstream_secti
     assert "Downstream Dependency Impact" in artifacts.html_body
     assert ">Cross-org<" in artifacts.html_body
     assert "Ramp stays blocked until the gap closes." in artifacts.html_body
-    assert "Confidence: high." in artifacts.html_body
+    assert "Confidence: high." not in artifacts.html_body
 
 
 def test_generate_report_draft_v2_ai_seeds_empty_continuity_narratives_from_rolling_summaries(
@@ -5068,7 +5068,7 @@ def test_cascade_messages_for_section_dedupes_matching_messages() -> None:
     messages = report_module._cascade_messages_for_section("Acme Ramp Readiness", "Deployment Velocity", cascades)
 
     assert messages == (
-        "Telemetry readiness can impact Deployment velocity: Can delay the weekly deployment checkpoint Trigger: signal on WI 900101.",
+        "Telemetry readiness can impact Deployment velocity: Can delay the weekly deployment checkpoint",
     )
 
 

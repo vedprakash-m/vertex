@@ -328,6 +328,7 @@ def _build_detail_workstream_data(
     workstream_ids: dict[tuple[str, str], str] | None = None,
     programs_root: Path = PROGRAMS_ROOT,
     ownership: dict[tuple[str, str], tuple[str, tuple[int, ...]]] | None = None,
+    issue_day: date | None = None,
 ) -> tuple[WorkstreamData, ...]:
     workstreams: list[WorkstreamData] = []
     source_footnotes = source_footnotes or {}
@@ -362,6 +363,12 @@ def _build_detail_workstream_data(
                     ado_url=ado_query_url,
                 ),
             )
+        next_step, note = _next_step_and_note(
+            _next_step_for_dimension(workstream_id, packet, detail_sections, actions, workstream_ids, model.risk, ownership, people),
+            next((dimension.note for scorecard in (overrides_document.scorecards if overrides_document else ())
+                  for dimension in scorecard.dimensions if scorecard.name == scorecard_name and dimension.name == model.name),
+                 getattr(model, "note", None)),
+        )
         workstreams.append(
             WorkstreamData(
                 section_id=section_id,
@@ -385,6 +392,7 @@ def _build_detail_workstream_data(
                 eta_label=_append_eta_forecast_annotation(
                     continuity_packet_eta_label(packet, "%m/%d"),
                     eta_forecasts.get(workstream_items[0].id) if workstream_items else None,
+                    issue_day=issue_day,
                 ),
                 summary=getattr(model, "summary", ""),
                 ado_query_url=ado_query_url,
@@ -395,14 +403,10 @@ def _build_detail_workstream_data(
                 edit_path=f"narratives/issue_{issue_number:03d}/ws_{section_id}.md",
                 edit_line=1,
                 narrative_empty=section_id in workstream_blurbs and not workstream_blurbs.get(section_id, "").strip(),
-                note=next((dimension.note for scorecard in (overrides_document.scorecards if overrides_document else ())
-                           for dimension in scorecard.dimensions if scorecard.name == scorecard_name and dimension.name == model.name),
-                          getattr(model, "note", None)),
+                note=note,
                 source_footnote=source_footnotes.get(section_id),
                 workstream_id=workstream_id,
-                next_step=_next_step_for_dimension(
-                    workstream_id, packet, detail_sections, actions, workstream_ids, model.risk, ownership, people,
-                ),
+                next_step=next_step,
             )
         )
     return tuple(workstreams)
@@ -449,8 +453,21 @@ def _next_step_for_dimension(
     return f"{strip_internal_action_tag(action.text.strip())} (owner: {_owner_display_name(action.owner_alias, people)}; due: {format_date(action.due_date) if action.due_date is not None else 'Unknown'})"
 
 
-def _append_eta_forecast_annotation(base_label: str | None, forecast: ETAForecast | None) -> str | None:
+def _next_step_and_note(next_step: str | None, note: str | None) -> tuple[str | None, str | None]:
+    if next_step == "Unknown" and note is not None:
+        match = re.match(r"^\s*Next step:\s*(\S.*)$", note, flags=re.IGNORECASE)
+        if match is not None:
+            return match.group(1).strip(), None
+    return next_step, note
+
+
+def _append_eta_forecast_annotation(
+    base_label: str | None, forecast: ETAForecast | None, *, issue_day: date | None = None,
+) -> str | None:
     if forecast is None or forecast.display_annotation is None:
+        return base_label
+    percentiles = (forecast.p50_date, forecast.p80_date, forecast.p95_date)
+    if issue_day is not None and all(value is not None and value < issue_day for value in percentiles):
         return base_label
     if base_label is None:
         return forecast.display_annotation

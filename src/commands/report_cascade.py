@@ -17,16 +17,10 @@ def _cascade_messages_for_section(
 
 
 def _format_dependency_cascade(cascade: DependencyCascade) -> str:
-    trigger = f"Trigger: {cascade.trigger_kind}"
-    if cascade.work_item_id is not None:
-        trigger = f"Trigger: {cascade.trigger_kind} on WI {cascade.work_item_id}"
-    confidence = ""
-    if cascade.confidence.value != "none":
-        confidence = f" Confidence: {cascade.confidence.value}."
     prefix = ""
     if (cascade.resolution_path or "").startswith("cross_org"):
         prefix = "[Cross-org] "
-    return f"{prefix}{cascade.source_item} can impact {cascade.target_item}: {cascade.impact} {trigger}.{confidence}"
+    return f"{prefix}{cascade.source_item} can impact {cascade.target_item}: {cascade.impact}".rstrip()
 
 
 def _build_cascade_exec_summary_text(cascades: tuple[DependencyCascade, ...]) -> str:

@@ -26,6 +26,6 @@ def test_calendar_projection_drops_invalid_time_and_non_https_link() -> None:
 
 @pytest.mark.parametrize("continuation", ["&$skip=", "&$skip=invalid", "&$skiptoken="])
 def test_empty_or_non_numeric_cursor_is_refused(continuation: str) -> None:
-    base = mail_path("casey")
+    base = mail_path("casey", "2026-12-23")
     with pytest.raises(DirectFetchError, match="invalid_cursor"):
         next_path(base, base + continuation)

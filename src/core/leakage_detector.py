@@ -42,6 +42,7 @@ def load_approved_workiq_signals(
     window_days: int = 7,
     programs_root: Path = PROGRAMS_ROOT,
 ) -> tuple[Signal, ...]:
+    from src.core.signal_review import signal_is_approved_for_evidence
     from src.core.store_factory import build_signal_store_for_program_id
 
     signal_store = build_signal_store_for_program_id(program_id, programs_root=programs_root)
@@ -54,7 +55,7 @@ def load_approved_workiq_signals(
         and not has_provisional_workiq_identity(signal.metadata)
         and signal.entity_refs
         and review_states.get(signal.id) is not None
-        and review_states[signal.id].decision == "approved"
+        and signal_is_approved_for_evidence(signal, review_states)
     )
 
 

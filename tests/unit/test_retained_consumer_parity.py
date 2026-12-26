@@ -24,6 +24,7 @@ def deck_context() -> StageContext:
     support.is_continuity_layout.return_value = True
     support.build_workstream_data.return_value = ()
     bundle = MagicMock()
+    bundle.config.edition.timezone = None
     bundle.template_contract = None
     return StageContext(
         edition_name="acme_weekly",

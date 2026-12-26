@@ -134,9 +134,10 @@ def fetch_direct_plan(*, session: Any, plan: WorkIQQueryPlan, as_of: datetime,
             return DirectPlanResult({"meetings": []}, 0, {}, 0, error.reason)
     else:
         terms = direct_workiq_terms(plan, workstream)
+        received_since = datetime.fromisoformat(window[0].replace("Z", "+00:00")).date() - timedelta(days=1)
         for term in terms:
             try:
-                paths.append((term, mail_path(term)))
+                paths.append((term, mail_path(term, received_since)))
             except DirectFetchError as error:
                 reasons[error.reason] = reasons.get(error.reason, 0) + 1
     records: list[dict[str, Any]] = []
@@ -147,8 +148,7 @@ def fetch_direct_plan(*, session: Any, plan: WorkIQQueryPlan, as_of: datetime,
     limit = page_limit if page_limit is not None else derive_page_limit(
         ((plan.tool_args or {}).get("limit") or plan.structured_result_limit) if lane == "meeting_series" else None)
     try:
-        for term, page in fetch_pages(session, paths, budget=budget, page_limit=limit,
-                                      start=start if lane != "meeting_series" else None):
+        for term, page in fetch_pages(session, paths, budget=budget, page_limit=limit):
             pages += 1
             received += len(page.records)
             for record in page.records:

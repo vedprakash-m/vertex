@@ -50,6 +50,7 @@ from src.core.program_fact_store import (
 from src.core.risk_register_engine import assess_risk_staleness, compute_risk_score
 from src.core.scorecard_trends import ScorecardTrend, load_scorecard_trends
 from src.core.signal_ranking import signal_source_family
+from src.core.signal_review import signal_is_approved_for_evidence
 from src.core.store_factory import build_signal_store_for_program_id
 from src.core.telemetry_summary import build_approved_telemetry_summary
 from src.core.trusted_baseline_store import load_trusted_baseline_issue
@@ -373,7 +374,7 @@ def _load_recent_unincorporated_signals(
     approved = []
     for signal in signal_store.read(program_id, start=start, end=end):
         decision = review_states.get(signal.id)
-        if decision is None or decision.decision != "approved":
+        if decision is None or not signal_is_approved_for_evidence(signal, review_states):
             continue
         if signal.timestamp <= start:
             continue

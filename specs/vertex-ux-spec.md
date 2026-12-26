@@ -288,7 +288,7 @@ budgets at or below 16px refuse rendering with `ConfigError`. Widthless cells,
 nonnumeric width handling and non-executive rendering are unchanged. This
 padding correction does not qualify oversized, nested or percentage tables.
 
-**Header block:** Title (20px/600), optional `header_label` (eyebrow), subtitle, bottom border.
+**Header block:** Title (20px/600), optional `header_label` (eyebrow), subtitle, bottom border. The title and mail subject use the edition timezone (UTC when absent) for the same instants as before; date-only values are never shifted.
 
 **Preheader:** Hidden `<div>` for email client preview text (`display: none; max-height: 0; overflow: hidden`). This is the one allowed non-layout `<div>` in the email surface; layout remains table-based.
 
@@ -609,14 +609,14 @@ only its warning box. When no gap is rendered, other sections with items and no 
 item links follow in each case, on the citation line when it already lists
 section items; otherwise a `Details:` line follows.
 
-**Dependency cascade warning:** Same warning box style with cascade label.
+**Dependency cascade warning:** Same warning box style with cascade label; internal Trigger and Confidence text is omitted, and equal reader messages merge.
 
 **Blurb:** 14px/400, `color: #374151`. Max 90 words, ≤4 sentences. First sentence must lead with delta. Authored `<u>` tags are stripped to plain text without changing HTML classification; other raw HTML remains escaped except existing safe authored blocks.
 
 **Next step and note:** A High dimension's detail section shows `Next step:`
 with the action text, owner and due date of the earliest-due open or
 in-progress action tied to that dimension. A missing owner or due date, or no
-identifiable action, reads `Unknown`. A dimension note renders separately as
+identifiable action, reads `Unknown`. If that computed step is Unknown and the note starts with `Next step:`, show the note's action once and omit the note. A dimension note otherwise renders separately as
 `Note:` and is not treated as the next step. In a chapter, each step is one
 line named for its dimension: `<dimension>: <step> (owner: <name>; due: <Mon DD, YYYY>)`.
 Leading internal action tags and `Sources: <key>:` prefixes are not shown;
@@ -1389,7 +1389,7 @@ If a cooperating fact or source-selector operation holds a required confirmation
 Human CLI surfaces that consume confidence-bearing Zone A records must preserve that confidence inline rather than flattening the row to source/status text only.
 
 - `vertex signals --program <prog>` pending rows show: signal id, timestamp, source, workstream, review state, and confidence.
-- `vertex signals review --program <prog>` review prompts show: signal id, timestamp, source, workstream, and confidence before the approval prompt.
+- `vertex signals review --program <prog>` review prompts show: signal id, timestamp, source, workstream, and confidence before the approval prompt. `vertex signals groups` shows group ID, digest, subject, sender alias, dates, count, workstream and unverified-label count, never previews or bodies. Ambiguous IDs are flagged and group decisions refuse them.
 - `vertex actions list|review --program <prog>` meeting-close summary blocks surface recurring cross-meeting patterns ahead of item-by-item review so operators can see repeated ownership and due-date threads before acting.
 
 `meeting-close` and generic signal extraction share the same marker grammar. Valid exact-marker source spans and identity are preserved when a malformed peer triggers residual extraction; omitted owner renders as unknown/unassigned at the review boundary rather than inheriting the sender. Reacquisition reports existing unchanged commitments as skipped rather than new queued identities; residual actions require verbatim source grounding and approved work-item references (RELO-W4.5a).

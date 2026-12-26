@@ -134,6 +134,7 @@ from src.commands.report import _build_v2_vitality_snapshot, _compute_healthy_st
 from src.commands.report import _active_chapter_notes, _build_chapter_templates, _build_continuity_render_data
 from src.commands.report import _runtime_db_root_for_reports
 from src.commands.report import _build_workstream_data, _build_workstream_templates, _count_new_high_dimensions, _decision_strip_ack_required
+from src.core.edition_resolver import edition_local_day
 from src.commands.report import _build_continuity_exec_summary_template, _build_exec_summary_template, _format_edition_title, _format_prior_date_label, _group_scorecard_deltas, _resolve_forwarding_context, _subject_signal
 from src.commands.report import _has_usable_continuity_baseline, _load_previous_snapshot, _read_git_sha
 from src.commands.report_lookback import build_lookback_ban_list_inputs
@@ -1174,6 +1175,7 @@ def _build_confirm_artifacts(
         source_completeness=parse_effective_completeness(draft_state.get("source_completeness")),
     )
     item_urls = _build_item_urls(bundle, items)
+    issue_day = edition_local_day(data_as_of, getattr(bundle.config.edition, "timezone", None))
     workstream_data = _build_workstream_data(
         issue_number=issue_number,
         bundle=bundle,
@@ -1188,6 +1190,7 @@ def _build_confirm_artifacts(
         evidence_by_item=evidence_by_item,
         item_urls=item_urls,
         programs_root=programs_root,
+        issue_day=issue_day,
     )
     workstream_data = confirm_empty_workstreams(workstream_data, workstream_blurbs, bundle, dimension_risks, issue_number)
     pinned_items = {item.id: item for item in items}
@@ -1203,6 +1206,7 @@ def _build_confirm_artifacts(
         items=items,
         item_urls=item_urls,
         eta_forecasts={},
+        issue_day=issue_day,
     )
     forecast = build_forecast_assessment(
         enabled=bundle.config.forecast_enabled,

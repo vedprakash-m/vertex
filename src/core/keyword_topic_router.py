@@ -204,7 +204,7 @@ def _score_workstream(
     matched_keywords = tuple(keyword for keyword in keywords if _contains_phrase(haystack, keyword))
     matched_learned_keywords = tuple(keyword for keyword in learned_keywords if _contains_phrase(haystack, keyword))
     matched_learned_excluded = tuple(keyword for keyword in learned_exclude_keywords if _contains_phrase(haystack, keyword))
-    matched_names = tuple(name for name in name_terms if _contains_phrase(haystack, name))
+    matched_names = tuple(name for name in name_terms if _contains_name(haystack, name))
     matched_area_paths = tuple(term for term in area_path_terms if _contains_phrase(haystack, term))
     matched_participants = tuple(alias for alias in normalized_participant_aliases if alias in owner_aliases)
     excluded = tuple(keyword for keyword in exclude_keywords if _contains_phrase(haystack, keyword))
@@ -367,6 +367,11 @@ def _candidate_area_path_terms(workstream: Workstream) -> tuple[str, ...]:
 def _contains_phrase(haystack: str, phrase: str) -> bool:
     normalized = _normalize_text(phrase)
     return bool(normalized) and normalized in haystack
+
+
+def _contains_name(haystack: str, name: str) -> bool:
+    normalized = _normalize_text(name)
+    return bool(normalized) and re.search(r"(?<!\w)" + re.escape(normalized) + r"(?!\w)", haystack) is not None
 
 
 def _candidate_tokens(value: str) -> tuple[str, ...]:

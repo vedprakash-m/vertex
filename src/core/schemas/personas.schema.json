@@ -103,6 +103,8 @@
         "target_scope": { "type": "string", "minLength": 1 },
         "require_all_in_target": { "type": "boolean" },
         "require_none_in_target": { "type": "boolean" },
+        "whole_words": { "type": "boolean" },
+        "skip_bullet_label": { "type": "string", "minLength": 1 },
         "baseline_scope": { "type": "string", "minLength": 1 },
         "check_attributes": {
           "type": "array",

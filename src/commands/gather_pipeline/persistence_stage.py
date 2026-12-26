@@ -23,7 +23,9 @@ from src.core.program_paths import get_dedup_drop_log_path
 from src.core.signal_classification import classify_signal
 from src.core.signal_dedup import build_deterministic_signal_id, dedupe_signals_with_audit
 from src.core.signal_ref_utils import widen_ws_wi_refs
-from src.core.signal_review import compute_auto_approval_policies, signal_can_be_auto_approved, write_autonomy_audit_entries
+from src.core.signal_review import (
+    compute_auto_approval_policies, signal_can_be_auto_approved, signal_is_approved_for_evidence, write_autonomy_audit_entries,
+)
 from src.core.store_protocols import AtomicSignalBatchStore
 
 
@@ -97,8 +99,16 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
         for entry in build_incident_entries(new_signals, recorded_at=stage_input.current_time):
             append_incident_entry(entry, programs_root=stage_input.programs_root)
 
+    usable_signals = new_signals
+    if any((signal.metadata or {}).get("label_unverified") is True for signal in new_signals):
+        reviews = stage_input.signal_store.read_reviews(stage_input.program_id)
+        usable_signals = tuple(
+            signal for signal in new_signals
+            if (signal.metadata or {}).get("label_unverified") is not True
+            or signal_is_approved_for_evidence(signal, reviews)
+        )
     non_meeting_signals = tuple(
-        signal for signal in new_signals if not is_canonical_meeting_action_source(signal)
+        signal for signal in usable_signals if not is_canonical_meeting_action_source(signal)
     )
     if not stage_input.dry_run and stage_input.program.ai is not None and stage_input.program.ai.enabled:
         extracted_actions = list(
@@ -192,7 +202,7 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
             ))
             existing_action_ids.add(action.id)
 
-        extracted_decisions = extract_decisions_from_signals(new_signals, program_id=stage_input.program_id)
+        extracted_decisions = extract_decisions_from_signals(usable_signals, program_id=stage_input.program_id)
         if extracted_decisions:
             fence_gather_write("decisions")
             for decision in extracted_decisions:
@@ -395,9 +405,13 @@ def extract_actions_with_ai(
         return ()
     try:
         extractor = ActionExtractor.from_program(program)
+    except (ActionExtractorError, RuntimeError):
+        log.warning("AI action extraction skipped: not configured.")
+        return ()
+    try:
         return extractor.extract_actions(program_id=program.id, signals=signals, programs_root=programs_root)
     except (ActionExtractorError, RuntimeError):
-        log.warning("AI action extraction skipped due to an error.")
+        log.warning("AI action extraction skipped: failed.")
         return ()
 
 

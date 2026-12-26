@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from src.core.claim_tracker import load_open_claims, load_open_decision_asks
+from src.core.edition_resolver import edition_local_day
 from src.core.authored_ado_citations import (
     augment_workstream_ado_citations,
     build_authored_ado_citations,
@@ -242,6 +243,8 @@ class RenderStage:
         )
 
         item_urls = support.build_item_urls(ctx.bundle, ctx.items)
+        title_date = ctx.started_at if ctx.offline_source_label is not None else ctx.data_as_of
+        issue_day = edition_local_day(title_date, getattr(ctx.bundle.config.edition, "timezone", None))
         approved_signals: tuple[Any, ...] = ()
         if ctx.resolved_v2 is not None:
             signal_store = build_signal_store_for_program_id(
@@ -271,6 +274,7 @@ class RenderStage:
             evidence_by_item=ctx.evidence_by_item,
             item_urls=item_urls,
             eta_forecasts=ctx.eta_forecasts,
+            issue_day=issue_day,
             approved_signals=approved_signals,
             workstreams=(ctx.resolved_v2.workstreams if ctx.resolved_v2 is not None else ()),
             program_id=(ctx.resolved_v2.program.id if ctx.resolved_v2 is not None else None),
@@ -344,6 +348,7 @@ class RenderStage:
             items=ctx.items,
             item_urls=item_urls,
             eta_forecasts=ctx.eta_forecasts,
+            issue_day=issue_day,
         )
         narrative_warnings = support.workstream_narrative_warnings(
             issue_number=ctx.resolved_issue_number,

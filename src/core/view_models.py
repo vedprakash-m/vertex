@@ -225,7 +225,7 @@ class WorkstreamData:
     workstream_id: str | None = None
     next_step: str | None = None
     dimension_steps: dict[tuple[str, str], str] = field(default_factory=dict)
-    dimension_notes: dict[tuple[str, str], str] = field(default_factory=dict)
+    dimension_notes: dict[tuple[str, str], str | None] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

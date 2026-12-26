@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, cast
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from src.core.chart_policy import parse_chart_blocks_publish, parse_chart_cache_ttl
 from src.core.exceptions import ConfigError, VertexMigrationError
@@ -39,6 +40,18 @@ from src.core.models_v2 import (
 from src.core.yaml_utils import load_yaml_mapping
 from src.core.workspace_paths import PROGRAMS_ROOT
 from src.core.workspace_paths import is_bare_identifier
+
+
+def edition_local_day(as_of: datetime | date, timezone_name: str | None) -> date:
+    if not isinstance(as_of, datetime):
+        return as_of
+    if as_of.tzinfo is None:
+        as_of = as_of.replace(tzinfo=timezone.utc)
+    try:
+        zone = ZoneInfo(timezone_name) if timezone_name else timezone.utc
+    except (ZoneInfoNotFoundError, ValueError) as error:
+        raise ConfigError("The edition timezone is not a known time zone name.") from error
+    return as_of.astimezone(zone).date()
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

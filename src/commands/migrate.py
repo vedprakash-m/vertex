@@ -17,9 +17,11 @@ from src.core.journal import (
     append_signal,
     append_signal_thread_link,
     append_usage_marker,
+    has_group_review,
     read_review_log,
     read_signal_thread_log,
     read_signals,
+    review_lock,
 )
 from src.core.models_v2 import SignalReviewDecision, SignalUsageMarker
 from src.core.signal_classification import classify_signal as _classify_signal
@@ -119,6 +121,17 @@ def run_storage_migration(
     target_backend: str,
     programs_root: Path = PROGRAMS_ROOT,
     dry_run: bool = False,
+) -> MigrationArtifacts:
+    with review_lock(program_id, programs_root):
+        if has_group_review(program_id, programs_root):
+            raise typer.BadParameter("Migration refused: group_review records exist in the review log; nothing was written.")
+        return _run_storage_migration(
+            program_id=program_id, target_backend=target_backend, programs_root=programs_root, dry_run=dry_run,
+        )
+
+
+def _run_storage_migration(
+    *, program_id: str, target_backend: str, programs_root: Path, dry_run: bool,
 ) -> MigrationArtifacts:
     normalized_backend = target_backend.strip().lower()
     if normalized_backend == "file":

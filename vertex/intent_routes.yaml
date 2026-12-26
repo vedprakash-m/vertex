@@ -2002,12 +2002,36 @@ commands:
         - --program
         - --ref
         - --workstream
+      decide:
+        flags:
+        - --dry-run
+        value_options:
+        - --batch-id
+        - --decision
+        - --group
+        - --program
+        - --reviewer
+        - --words
+      groups:
+        flags: []
+        value_options:
+        - --format
+        - --program
       link:
         flags: []
         value_options:
         - --program
         - --signal
         - --thread
+      reopen:
+        flags:
+        - --dry-run
+        value_options:
+        - --group
+        - --program
+        - --reviewer
+        - --undo-batch
+        - --words
       review:
         flags: []
         value_options:

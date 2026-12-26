@@ -404,12 +404,11 @@ def discover_thread_registry_artifacts(
             requests = []
             for term in terms:
                 try:
-                    requests.append((term, mail_path(term)))
+                    requests.append((term, mail_path(term, window_start - timedelta(days=1))))
                 except DirectFetchError as term_error:
                     record_counts[f"reason:{term_error.reason}"] = record_counts.get(f"reason:{term_error.reason}", 0) + 1
                     direct_error = term_error.reason
-            found, error = discovery_fetch(session, requests, bridge_client, record_counts,
-                                           start=datetime(window_start.year, window_start.month, window_start.day, tzinfo=timezone.utc))
+            found, error = discovery_fetch(session, requests, bridge_client, record_counts)
             from src.commands.gather_workiq_helpers import workiq_timestamp
             for record in found:
                 timestamp = workiq_timestamp(record)
@@ -467,6 +466,10 @@ def discover_thread_registry_artifacts(
             recent_rejected_signals=recent_rejected_signals,
             recent_reassign_corrections=recent_reassign_corrections,
         )
+        if decision.confidence <= 0:
+            if record_counts is not None:
+                record_counts["reason:zero_score"] = record_counts.get("reason:zero_score", 0) + 1
+            continue
         discovered_artifacts.append(
             M365RegistryArtifact(
                 artifact_id=build_auto_thread_artifact_id(thread_id),
@@ -586,6 +589,10 @@ def discover_calendar_registry_artifacts(
             recent_rejected_signals=recent_rejected_signals,
             recent_reassign_corrections=recent_reassign_corrections,
         )
+        if decision.confidence <= 0:
+            if record_counts is not None:
+                record_counts["reason:zero_score"] = record_counts.get("reason:zero_score", 0) + 1
+            continue
         discovered_artifacts.append(
             M365RegistryArtifact(
                 artifact_id=build_auto_meeting_artifact_id(series_id),

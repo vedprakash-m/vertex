@@ -24,9 +24,84 @@ from src.core.signal_classification import classify_signal as _classify_signal
 from src.core.signal_dedup import is_duplicate_signal
 from src.core.signal_ranking import sort_signals_for_ai_context
 from src.core.store_factory import build_signal_store, build_signal_store_for_program_id
+from src.core.group_review import decide_groups, list_signal_groups, parse_group_tokens, reopen_group, validate_batch_id
 
 
 app = typer.Typer(help="List and review journal signals.", invoke_without_command=True)
+
+
+@app.command("groups")
+def signal_groups_command(
+    program: str = typer.Option(..., "--program"),
+    format: str = typer.Option("human", "--format", help="Output format: human or json."),
+) -> None:
+    if format not in {"human", "json"}:
+        raise typer.BadParameter("--format must be 'human' or 'json'.")
+    groups = list_signal_groups(program, programs_root=PROGRAMS_ROOT)
+    if format == "json":
+        typer.echo(json.dumps(groups, indent=2))
+    else:
+        if not groups:
+            typer.echo(f"No pending signal groups for {program}.")
+        else:
+            typer.echo("ID | digest | subject | sender alias | dates | count | workstream | unverified labels")
+        for group in groups:
+            typer.echo(f"{group['id']} | {group['digest']} | {group['subject'] or '-'} | "
+                       f"{group['sender_alias'] or '-'} | {group['start']} to {group['end']} | "
+                       f"{group['count']} | {group['workstream'] or '-'} | unverified {group['unverified_label_count']}"
+                       + (" | ambiguous" if group["ambiguous"] else ""))
+
+
+@app.command("decide")
+def decide_signal_groups_command(
+    program: str = typer.Option(..., "--program"),
+    decision: str = typer.Option(..., "--decision", help="approve, dismiss or defer."),
+    group: list[str] = typer.Option(..., "--group", help="Group ID:count:digest. Repeatable."),
+    reviewer: str = typer.Option(..., "--reviewer"),
+    words: str = typer.Option(..., "--words"),
+    batch_id: str | None = typer.Option(None, "--batch-id"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+) -> None:
+    decisions = {"approve": "approved", "dismiss": "dismissed", "defer": "deferred"}
+    if decision not in decisions:
+        raise typer.BadParameter("--decision must be approve, dismiss or defer.")
+    if not reviewer.strip() or not words.strip():
+        raise typer.BadParameter("--reviewer and --words must not be empty.")
+    try:
+        tokens = parse_group_tokens(group)
+        from uuid import uuid4
+        batch = str(uuid4()) if batch_id is None else validate_batch_id(batch_id)
+        typer.echo(f"Batch ID: {batch}")
+        _, written = decide_groups(program, tokens=tokens, decision=decisions[decision], reviewer=reviewer.strip(),
+                                   note=words, batch_id=batch, dry_run=dry_run, programs_root=PROGRAMS_ROOT)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo("Dry run: nothing written." if dry_run else "Wrote group review." if written else "No change.")
+
+
+@app.command("reopen")
+def reopen_signal_groups_command(
+    program: str = typer.Option(..., "--program"),
+    undo_batch: str = typer.Option(..., "--undo-batch"),
+    group: str | None = typer.Option(None, "--group"),
+    reviewer: str = typer.Option(..., "--reviewer"),
+    words: str = typer.Option(..., "--words"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+) -> None:
+    if not reviewer.strip() or not words.strip():
+        raise typer.BadParameter("--reviewer and --words must not be empty.")
+    try:
+        from uuid import uuid4
+        validate_batch_id(undo_batch)
+        batch_id = str(uuid4())
+        typer.echo(f"Batch ID: {batch_id}")
+        batch, written, skipped = reopen_group(program, target=undo_batch, group_id=group, reviewer=reviewer.strip(),
+                                               note=words, batch_id=batch_id, dry_run=dry_run, programs_root=PROGRAMS_ROOT)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo("Dry run: nothing written." if dry_run else "Wrote group review." if written else "No change.")
+    if skipped:
+        typer.echo("Skipped newer decisions: " + ", ".join(skipped))
 
 
 @app.callback(invoke_without_command=True)

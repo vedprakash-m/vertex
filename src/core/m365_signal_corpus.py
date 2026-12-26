@@ -166,6 +166,7 @@ def load_approved_m365_corpus_signals(
         and not has_provisional_workiq_identity(signal.metadata)
         and signal.workstream_id is not None
         and signal_is_approved_for_evidence(signal, review_states)
+        and (review_states.get(signal.id) is None or review_states[signal.id].batch_id is None)
     )
 
 

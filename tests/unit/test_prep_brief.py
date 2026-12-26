@@ -522,7 +522,8 @@ def test_generate_prep_brief_writes_satellite_markdown(repo_root: Path, tmp_path
     assert "## Open Actions" in markdown
     assert "Review deployment guardrail owners | OPEN | due 2026-05-04 | overdue | owner operator | WI:900001 | risk risk-1" in markdown
     assert "## Dependency Cascades" in markdown
-    assert "WI#900001 can impact fabrikam:buildouts: Fabrikam buildout planning remains provisional until Acme lands the freeze date. Trigger: drift on WI 900001." in markdown
+    assert "planning remains provisional until Acme lands the freeze date." in markdown
+    assert "Trigger: drift" not in markdown
     assert "## Milestone Health" in markdown
     assert "M3 - Code Complete | at risk | target 2026-05-18" in markdown
     assert "## Open Assumptions" in markdown

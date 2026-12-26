@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from src.core.config_loader import ReportBundle
 from src.core.ado_semantics import work_item_changed_date
+from src.core.edition_resolver import edition_local_day
 from src.core.models import ConfirmedDimension, DeltaKind, ReportData, RiskLevel, ScorecardDelta, Snapshot, SnapshotItem
 
 
@@ -69,9 +70,11 @@ def _scorecard_delta_kind(old_risk: RiskLevel, new_risk: RiskLevel) -> DeltaKind
     return DeltaKind.RISK_UP if ordering.get(new_risk, 0) > ordering.get(old_risk, 0) else DeltaKind.RISK_DOWN
 
 
-def _format_edition_title(bundle: ReportBundle, issue_number: int, as_of: datetime) -> str:
+def _format_edition_title(bundle: ReportBundle, issue_number: int, as_of: datetime | date, *, timezone_name: str | None = None) -> str:
+    if timezone_name is None:
+        timezone_name = getattr(bundle.config.edition, "timezone", None)
     try:
-        return bundle.config.edition.title.format(issue_number=issue_number, date=as_of.date().isoformat())
+        return bundle.config.edition.title.format(issue_number=issue_number, date=edition_local_day(as_of, timezone_name).isoformat())
     except KeyError:
         return bundle.config.edition.title
 

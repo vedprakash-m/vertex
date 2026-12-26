@@ -1089,13 +1089,13 @@ The `PROVIDER_REGISTRY` in `channel_wiring.py` maps channel names to their provi
 ### 9.2 Signal Review (`vertex signals`)
 
 - `vertex signals --program <prog>` — lists signals without review decisions, preserving review state and signal confidence in human, JSON, and CSV output
-- `vertex signals review` — interactive loop: approve / dismiss / defer / skip / quit, preserving signal confidence in the human review prompt
+- `vertex signals review` - interactive loop: approve / dismiss / defer / skip / quit, preserving signal confidence in the human review prompt; `vertex signals groups` lists pending group identities, and `vertex signals decide` / `vertex signals reopen` apply and undo file-backed group decisions.
 - `vertex signals add "<text>"` — manually add a signal (auto-approved)
 - `vertex signals link --signal <id1> --signal <id2>` — create signal thread for correlated signals
 
-**Review sidecar:** `reviews.jsonl` is append-only. Last-write-wins for same `signal_id` and `record_type`. Signals without any review decision appear in the reviewer pane but not in published output.
+**Review sidecar:** `reviews.jsonl` is append-only. Latest reviewed time wins for the same `signal_id` and `record_type`; equal times retain file order. Group decisions expand to individual records and are ordinary evidence, but excluded from learners. Signals without any review decision appear in the reviewer pane but not in published output.
 
-**FR-SG-38 auto-approval:** When ≥10 signals from a single source have been reviewed and the approval rate is ≥80%, all remaining PENDING signals from that source are promoted to AUTO_APPROVED (floor guard: rate must also be >20%). Applied in `persistence_stage.py` during `vertex gather`. Parameters: `min_sample=10`, `ceiling_rate=0.8`, `floor_rate=0.2`. Once the auto-approval threshold is reached, `vertex signals review` is no longer required for that source in subsequent gathers.
+**FR-SG-38 auto-approval:** When ≥10 signals from a single source have been reviewed and the approval rate is ≥80%, all remaining PENDING signals from that source are promoted to AUTO_APPROVED (floor guard: rate must also be >20%). Group decisions, including undo, are excluded from both numerator and denominator. The rule never applies to a signal marked `label_unverified`: it stays pending and is not evidence until a person approves it, whatever a rule or policy recorded. Applied in `persistence_stage.py` during `vertex gather`. Parameters: `min_sample=10`, `ceiling_rate=0.8`, `floor_rate=0.2`. Once the auto-approval threshold is reached, `vertex signals review` is no longer required for that source in subsequent gathers.
 
 ### 9.2a Signal Sourcing & Synthesis Fidelity
 
@@ -1450,6 +1450,7 @@ An applied create retains its remote outcome when a subsequent local action-asso
 - 2 slips → confidence=low, +0.4 slip probability
 - 3+ slips → confidence=low, slip_probability = max(0.8, base)
 - Rendered as "(low confidence — N prior slips, M% miss probability)" alongside ADO TargetDate
+  When p50, p80 and p95 are all before the issue's edition-local day, the annotation is hidden. Any missing percentile keeps the annotation. The assessment is unchanged.
 
 **Velocity metrics:** When Kusto is disabled, trajectory-derived Active→Resolved throughput and cycle-time metrics appear as a synthetic section.
 
@@ -2014,7 +2015,7 @@ After an operation is separately qualified, its manifest binding, revision check
 - **FR-WIQ-2 — Deterministic requests:** structured discovery uses an absolute date window, a bounded result count, and byte-identical prompts across configured union repetitions.
 - **FR-WIQ-3 — Fail-closed intake:** Vertex accepts only bounded records with a usable durable or deterministic preview identity, an ISO-8601 timestamp inside the requested window, no terminal-control content, and either no URL or an allowlisted Outlook URL. Invalid records never become signals.
 - **FR-WIQ-4 — Resilient recall:** qualified programs may union one to five uncached repetitions; semantic deduplication prevents repeated messages from multiplying review debt.
-- **FR-WIQ-5 — Governed evidence:** structured enumeration creates scrubbed, preview-only Stage-A signals. Body extraction remains review-gated and must not persist rich M365 content without credential scanning, privacy enforcement, source-specific approval, and grounding provenance.
+- **FR-WIQ-5 - Governed evidence:** structured enumeration creates scrubbed, preview-only Stage-A signals. Body extraction remains review-gated and must not persist rich M365 content without credential scanning, privacy enforcement, source-specific approval, and grounding provenance. Mail with an unverified label remains pending and is excluded from action and decision extraction, with or without AI, unless a person has approved it; a later approval does not rerun extraction. An extraction warning names `not configured` for setup failures or `failed` for extraction failures without provider text.
 - **FR-WIQ-6 — Promotion gate:** structured discovery becomes a platform default only after representative multi-program yield and relevance validation, an evidence-aging or auto-review policy for pending signals, and completion of the governed body-evidence safeguards.
 - **FR-WIQ-7 — Private qualification:** live subjects, senders, permalinks, quotes, mailbox identity, and row-level relevance judgments remain in ignored/restricted operator storage. Repository fixtures must be synthetic or irreversibly sanitized.
 

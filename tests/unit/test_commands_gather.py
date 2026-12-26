@@ -9685,6 +9685,7 @@ def test_gather_program_auto_resolves_seeded_meeting_series_from_same_cycle_cale
             name="Adventure on Northwind",
             signal_sources=WorkstreamSignalSources(
                 teams_meeting_series=(TeamsMeetingSeries(display_name="Acme Weekly Ops Review", series_id=None),),
+                workiq_keywords=("Acme",),
             ),
         ),
     )

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-25: group review, date-bound mail search and clearer pages
+
+| Feature | Change |
+|---|---|
+| group review | File-backed group decisions can be applied and undone; groups use meeting series first and email threads only, ambiguous IDs are refused, and group decisions stay in rotated review logs. |
+| mail with an unreadable label | Mail with missing or unreadable label evidence stays pending and its signals carry `label_unverified`; it is excluded from action and decision extraction and from evidence unless a person approved it, and the automatic approval rule skips it. Explicit empty label lists are verified. Restricted or encrypted mail and meetings with unreadable labels are discarded. |
+| mail search and routing | Mail terms carry a date-bound search across continuations; unsupported terms are refused. Zero-score routing retains the queried workstream in gather but drops mail and calendar discovery candidates. |
+| action extraction reasons | Warnings distinguish setup failures (`not configured`) from extraction failures (`failed`) without exposing provider text. |
+| local dates | Draft and confirm use the edition's local day for the title and mail subject; date-only values stay unchanged. |
+| page text | Past forecast annotations, duplicate Unknown next steps and internal cascade wording are omitted from reader output; equal reader messages merge. |
+| persona check options | Cross-scope checks can match whole Unicode words and skip only explicitly labeled bullets; both options default off. |
+
+Modified files: `CHANGELOG.md`, `pyproject.toml`, `uv.lock`, `scripts/{trust_census,verify_spec_citations}.py`, `specs/{vertex-prd,vertex-tech-spec,vertex-ux-spec}.md`, `src/commands/{confirm,gather,gather_workiq_direct,migrate,prep,report_cascade,report_continuity,report_detail,report_snapshot,review_full,signals}.py`, `src/commands/confirm_stages/post_confirm_support.py`, `src/commands/gather_pipeline/persistence_stage.py`, `src/commands/report_pipeline/assemble_stage.py`, `src/core/{config_loader,edition_resolver,group_review,journal,jsonl_utils,keyword_topic_router,leakage_detector,m365_signal_corpus,models_v2,persona_models,signal_review,view_models}.py`, `src/core/editorial/check_types.py`, `src/core/schemas/personas.schema.json`, `src/core/stages/render_stage.py`, `src/m365/{autonomous_registry_discovery,workiq_direct}.py`, `vertex/intent_routes.yaml`.
+
+Tests: `tests/contracts/cli_reference_snapshot.md`, `tests/unit/{test_classify_workstream_id_consumers,test_commands_gather,test_commands_report_extended,test_gather_persistence_stage,test_next_workiq_direct,test_ow_group_review,test_ow_label_approval,test_ow_mail,test_ow_pages,test_prep_brief,test_retained_consumer_parity,test_workiq_direct}.py`.
+
 ## 2026-12-24: safer gathers and direct mail and meeting reads
 
 | Feature | Change |

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 import json
@@ -9,7 +10,9 @@ from src.core.jsonl_utils import append_jsonl_line, list_rotated_jsonl_paths, pa
 from pathlib import Path
 import re
 import shutil
+import threading
 from typing import Any, Literal, cast
+import portalocker
 
 from src.core.models import Confidence
 from src.core.models_v2 import ReviewPolicy, Signal, SignalReviewDecision, SignalThreadLink, SignalUsageMarker
@@ -26,6 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # 10 MB (spec §11.3 Phase 5 / D-23) to bound on-disk footprint.
 _REVIEWS_MAX_BYTES = 10 * 1024 * 1024
 _SIGNAL_THREADS_MAX_BYTES = 10 * 1024 * 1024
+_REVIEW_LOCKS = threading.local()
 
 
 def get_program_journal_dir(program_id: str, programs_root: Path = PROGRAMS_ROOT) -> Path:
@@ -38,6 +42,69 @@ def get_program_journal_archive_dir(program_id: str, programs_root: Path = PROGR
 
 def get_reviews_path(program_id: str, programs_root: Path = PROGRAMS_ROOT) -> Path:
     return get_program_journal_dir(program_id, programs_root) / "reviews.jsonl"
+
+
+@contextmanager
+def review_lock(program_id: str, programs_root: Path = PROGRAMS_ROOT) -> Iterator[None]:
+    path = programs_root.parent / "vertex-db" / "review-locks" / f"{program_id}.lock"
+    held: set[str] = getattr(_REVIEW_LOCKS, "paths", set())
+    key = str(path.resolve())
+    if key in held:
+        yield
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
+        portalocker.lock(handle, portalocker.LOCK_EX)
+        held.add(key)
+        _REVIEW_LOCKS.paths = held
+        try:
+            yield
+        finally:
+            held.remove(key)
+            portalocker.unlock(handle)
+
+
+def _hold_group_review(paths: Sequence[Path]) -> bool:
+    """Whether any segment holds a group decision; a later single decision may live in another one."""
+    for review_path in paths:
+        with review_path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    record = parse_jsonl_line(line)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(record, dict) and record.get("record_type") == "group_review":
+                    return True
+    return False
+
+
+def has_group_review(program_id: str, programs_root: Path = PROGRAMS_ROOT) -> bool:
+    return _hold_group_review(tuple(_sidecar_paths(get_reviews_path(program_id, programs_root))))
+
+
+def read_group_reviews(program_id: str, programs_root: Path = PROGRAMS_ROOT) -> tuple[dict[str, Any], ...]:
+    path = get_reviews_path(program_id, programs_root)
+    return tuple(record for review_path in _sidecar_paths(path) for record in _read_jsonl(review_path)
+                 if record.get("record_type") == "group_review")
+
+
+def assert_review_tail_complete(program_id: str, programs_root: Path = PROGRAMS_ROOT) -> None:
+    path = get_reviews_path(program_id, programs_root)
+    if path.exists():
+        with path.open("rb") as handle:
+            handle.seek(0, 2)
+            if handle.tell():
+                handle.seek(-1, 2)
+                if handle.read(1) != b"\n":
+                    raise ValueError("Review log does not end in a newline; nothing was written.")
+
+
+def append_group_review(program_id: str, record: dict[str, Any], programs_root: Path = PROGRAMS_ROOT) -> None:
+    from src.core.group_review import validate_batch_id
+    validate_batch_id(record.get("batch_id"))
+    if record.get("undo_of") is not None:
+        validate_batch_id(record["undo_of"])
+    _append_jsonl(get_reviews_path(program_id, programs_root), record, max_bytes=_REVIEWS_MAX_BYTES, keep_all=_hold_group_review)
 
 
 def get_signal_threads_path(program_id: str, programs_root: Path = PROGRAMS_ROOT) -> Path:
@@ -134,13 +201,15 @@ def append_signal(
 
 def append_review_decision(program_id: str, decision: SignalReviewDecision, programs_root: Path = PROGRAMS_ROOT) -> Path:
     target = get_reviews_path(program_id, programs_root)
-    _append_jsonl(target, _review_decision_to_record(decision), max_bytes=_REVIEWS_MAX_BYTES)
+    with review_lock(program_id, programs_root):
+        _append_jsonl(target, _review_decision_to_record(decision), max_bytes=_REVIEWS_MAX_BYTES, keep_all=_hold_group_review)
     return target
 
 
 def append_usage_marker(program_id: str, marker: SignalUsageMarker, programs_root: Path = PROGRAMS_ROOT) -> Path:
     target = get_reviews_path(program_id, programs_root)
-    _append_jsonl(target, _usage_marker_to_record(marker), max_bytes=_REVIEWS_MAX_BYTES)
+    with review_lock(program_id, programs_root):
+        _append_jsonl(target, _usage_marker_to_record(marker), max_bytes=_REVIEWS_MAX_BYTES, keep_all=_hold_group_review)
     return target
 
 
@@ -215,6 +284,12 @@ def read_review_log(
             record_type = str(record.get("record_type") or "review")
             if record_type == "usage_marker":
                 entries.append(_usage_marker_from_record(record))
+            elif record_type == "group_review":
+                for group in record["groups"]:
+                    for signal_id in group["members"]:
+                        entries.append(_review_decision_from_record(
+                            dict(record, signal_id=signal_id, record_type="review", batch_id=record["batch_id"])
+                        ))
             else:
                 entries.append(_review_decision_from_record(record))
     entries.sort(key=_review_log_sort_key)
@@ -339,10 +414,13 @@ def _parse_week_key(value: str) -> tuple[int, int]:
     return year, week
 
 
-def _append_jsonl(path: Path, record: dict[str, Any], *, max_bytes: int | None = None) -> None:
+def _append_jsonl(
+    path: Path, record: dict[str, Any], *, max_bytes: int | None = None,
+    keep_all: Callable[[Sequence[Path]], bool] | None = None,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(record, ensure_ascii=False, default=_json_default) + "\n"
-    append_jsonl_line(path, payload, max_bytes=max_bytes)
+    append_jsonl_line(path, payload, max_bytes=max_bytes, keep_all=keep_all)
 
 
 def _read_jsonl(path: Path) -> Iterator[dict[str, Any]]:
@@ -430,6 +508,7 @@ def _review_decision_to_record(decision: SignalReviewDecision) -> dict[str, Any]
         "reviewed_by": decision.reviewed_by,
         "note": decision.note,
         "record_type": decision.record_type,
+        **({"batch_id": decision.batch_id} if decision.batch_id is not None else {}),
     }
 
 
@@ -443,6 +522,7 @@ def _review_decision_from_record(record: dict[str, Any]) -> SignalReviewDecision
         reviewed_at=_parse_datetime(record["reviewed_at"]),
         reviewed_by=str(record["reviewed_by"]),
         note=_optional_string(record.get("note")),
+        batch_id=_optional_string(record.get("batch_id")),
     )
 
 
@@ -486,10 +566,10 @@ def _signal_thread_link_from_record(record: dict[str, Any]) -> SignalThreadLink:
     )
 
 
-def _review_log_sort_key(entry: SignalReviewDecision | SignalUsageMarker) -> tuple[datetime, str, int]:
+def _review_log_sort_key(entry: SignalReviewDecision | SignalUsageMarker) -> datetime:
     if isinstance(entry, SignalUsageMarker):
-        return (entry.used_at, entry.signal_id, 1)
-    return (entry.reviewed_at, entry.signal_id, 0)
+        return entry.used_at
+    return entry.reviewed_at
 
 
 def _parse_datetime(value: Any) -> datetime:

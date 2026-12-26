@@ -256,12 +256,13 @@ def build_confirmed_eml_bytes(
 ) -> bytes:
     from src.core.manifest_writer import hash_jsonable
 
+    default_subject = format_edition_title_fn(bundle, issue_number, as_of)
     return build_eml_bytes(
         to=_distribution_to(bundle),
         cc=bundle.config.distribution.cc,
         subject=_resolve_email_subject(
             suggested_subject=suggested_subject,
-            default_subject=format_edition_title_fn(bundle, issue_number, as_of),
+            default_subject=default_subject,
         ),
         html_body=html_body,
         text_body=markdown_body,

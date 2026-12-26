@@ -7953,9 +7953,54 @@ List and review journal signals.
 
 | Command | Description |
 |---|---|
+| `groups` |  |
+| `decide` |  |
+| `reopen` |  |
 | `review` |  |
 | `add` |  |
 | `link` |  |
+
+#### `vertex signals groups`
+
+**Usage:** `vertex signals groups [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  |  |
+| --format TEXT | text | No | human | Output format: human or json. |
+
+#### `vertex signals decide`
+
+**Usage:** `vertex signals decide [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  |  |
+| --decision TEXT | text | Yes |  | approve, dismiss or defer. |
+| --group TEXT | text | Yes |  | Group ID:count:digest. Repeatable. |
+| --reviewer TEXT | text | Yes |  |  |
+| --words TEXT | text | Yes |  |  |
+| --batch-id TEXT | text | No |  |  |
+| --dry-run | boolean | No | False |  |
+
+#### `vertex signals reopen`
+
+**Usage:** `vertex signals reopen [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  |  |
+| --undo-batch TEXT | text | Yes |  |  |
+| --group TEXT | text | No |  |  |
+| --reviewer TEXT | text | Yes |  |  |
+| --words TEXT | text | Yes |  |  |
+| --dry-run | boolean | No | False |  |
 
 #### `vertex signals review`
 

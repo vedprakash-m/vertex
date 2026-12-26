@@ -68,6 +68,8 @@ class PersonaCheck:
     """All extracted values must appear in target scope text."""
     require_none_in_target: bool = False
     """No extracted value must appear in target scope text."""
+    whole_words: bool = False
+    skip_bullet_label: str | None = None
 
     # ── published_baseline_match ─────────────────────────────────────────────
     baseline_scope: str | None = None
