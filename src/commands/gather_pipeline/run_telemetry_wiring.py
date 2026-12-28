@@ -13,6 +13,7 @@ Design:
 
 Mapping (gather step → channel bucket):
 - ``prepare``       → not emitted (bootstrapping; not a channel fetch)
+- ``fetch``         → ``ado``
 - ``ado``           → ``ado``
 - ``signals``       → ``ado`` (consumes ADO fetch results)
 - ``workiq``        → ``workiq`` (only emitted when ``include_workiq``)
@@ -53,6 +54,7 @@ _LOGGER = logging.getLogger(__name__)
 # Gather step name → channel bucket. Steps not in this map are not emitted
 # as channel samples (they are stage-level bookkeeping).
 _STEP_TO_CHANNEL: dict[str, str] = {
+    "fetch": "ado",
     "ado": "ado",
     "signals": "ado",
     "workiq": "workiq",

@@ -147,6 +147,9 @@ def test_actual_gather_surfaces_omit_provider_detail(
     assert outcome.degraded and outcome.degrade_reason == error.message
     assert state.channels["kusto"]["last_error"] == error.message
     expected = classify_exception(scenario.behavior.error)
+    if error_type is typer.BadParameter:
+        assert error.failure_category is expected.category
+        assert error.operator_action == expected.next_command
     classified_message = classify_exception(error.message)
     assert (
         classified_message.category,
@@ -204,7 +207,9 @@ def test_kpi_failure_keeps_outer_failure_semantics_and_omits_provider_text(
     signals = tuple(read_signals(_PROGRAM, programs_root=scenario.root))
     assert scenario.calls == (["synthetic-query"] if route == "legacy" else ["uil"])
     assert artifacts.integration_error_count == 1 and gather._semantic_gather_exit_code(artifacts) == 2
-    assert len(signals) == 1 and signals[0].source == "system"
+    assert len(signals) == 1 and signals[0].source == ("kusto" if route == "legacy" else "system")
+    if route == "legacy":
+        assert (signals[0].metadata or {}).get("query_id") == "synthetic-query"
     assert _PRIVATE not in repr(artifacts.integration_errors) and _PRIVATE not in repr(signals)
 
 
@@ -337,13 +342,19 @@ def test_raw_legacy_diagnostic_is_not_rewritten(scenario: SimpleNamespace) -> No
 
 
 @pytest.mark.parametrize("route", ["legacy", "uil"])
-def test_unexpected_error_still_propagates(scenario: SimpleNamespace, route: str) -> None:
+def test_unexpected_query_error_is_isolated_and_sanitized(scenario: SimpleNamespace, route: str) -> None:
     failure = RuntimeError("unexpected synthetic defect")
     scenario.behavior.route = route
     scenario.behavior.error = failure
-    with pytest.raises(RuntimeError) as caught:
-        _gather(scenario)
-    assert caught.value is failure
+    if route == "uil":
+        with pytest.raises(RuntimeError) as caught:
+            _gather(scenario)
+        assert caught.value is failure
+    else:
+        artifacts = _gather(scenario)
+        assert artifacts.integration_error_count == 1
+        assert artifacts.integration_errors[0].message == "Kusto query synthetic-query failed: Kusto query failed."
+        assert "unexpected synthetic defect" not in repr(artifacts.integration_errors)
 
 
 @pytest.mark.parametrize("route", ["legacy", "uil"])

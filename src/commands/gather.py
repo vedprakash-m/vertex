@@ -75,6 +75,7 @@ from src.commands.gather_pipeline.kusto_query_helpers import build_kusto_signal 
 from src.commands.gather_pipeline.kusto_query_helpers import build_kusto_kpi_signal as _build_kusto_kpi_signal_impl
 from src.commands.gather_pipeline.kusto_query_helpers import build_kusto_signals as _build_kusto_signals_impl
 from src.commands.gather_pipeline.kusto_query_helpers import record_kusto_query_state as _record_kusto_query_state_impl
+from src.commands.gather_pipeline.kusto_query_helpers import report_kusto_query_failures as _report_kusto_query_failures
 from src.commands.gather_pipeline.icm_signal_stage import build_icm_query_signals as _build_icm_query_signals_impl
 from src.commands.gather_pipeline.icm_signal_stage import build_icm_signals as _build_icm_signals_impl, is_icm_query
 from src.commands.gather_pipeline.icm_signal_stage import prefer_agency_icm as _prefer_agency_icm_impl
@@ -199,6 +200,7 @@ from src.core.alerts import read_alerts as _read_alerts
 from src.core.alerts import surface_alert_banner as _surface_alert_banner
 from src.core.edition_resolver import PROGRAMS_ROOT, _parse_program
 from src.commands.gather_pipeline.lifecycle_policy import (
+    ado_item_read_complete as _ado_item_read_complete,
     alert_ledger_state as _alert_ledger_state_impl,
     full_discovery_timestamp as _full_discovery_timestamp,
     freshness_state,
@@ -1666,6 +1668,7 @@ def _gather_program_impl(
         failed_kusto_query_ids: set[str] = set()
         failed_kusto_targets: set[str] = set()
         skipped_kusto_queries: dict[str, str] = {}
+        kusto_query_states: dict[str, dict[str, Any]] = {}
         try:
             query_executor_for_signals = (
                 kusto_query_executor or build_live_kusto_query_executor(typed=True)
@@ -1686,7 +1689,7 @@ def _gather_program_impl(
                     integration_error_sink=integration_error_details,
                     kusto_query_executor=kusto_query_executor,
                     include_unvalidated=probe_kusto,
-                    query_state_sink=query_states,
+                    query_state_sink=kusto_query_states,
                     previous_query_states=previous_query_states,
                     gather_v2_enabled=gather_v2_enabled,
                     force_discovery=force_discovery,
@@ -1733,7 +1736,7 @@ def _gather_program_impl(
                     executor=query_executor_for_signals,
                     filter_for_gather=True,
                     include_unvalidated=probe_kusto,
-                    query_state_sink=query_states,
+                    query_state_sink=kusto_query_states,
                     previous_query_states=previous_query_states,
                 )
             kusto_kpi_signals = _build_kusto_kpi_signals(
@@ -1744,24 +1747,17 @@ def _gather_program_impl(
                 workstreams=workstreams,
                 executor=query_executor_for_signals,
                 include_unvalidated=probe_kusto,
-                query_state_sink=query_states,
+                query_state_sink=kusto_query_states,
                 previous_query_states=previous_query_states,
             )
-            for query_id, reason in skipped_kusto_queries.items():
-                if query_id in query_states:
-                    query_states[query_id]["last_error"] = reason
-            if failed_kusto_query_ids and not kusto_signals and not kusto_kpi_signals:
-                detail = next((item.message for item in integration_error_details[kusto_error_start:] if item.source == "kusto"), "Kusto gather failed")
-                kusto_signals = (classify_signal(_build_integration_error_signal(program_id=program_id, source="kusto",
-                    error=detail, as_of=current_time)),)
-            current_kusto_errors = [
-                str(state["last_error"])
-                for query_id, state in query_states.items()
-                if query_id not in failed_kusto_query_ids and state.get("last_attempted_at") == current_time
-                and state.get("last_error")
-            ]
-            if current_kusto_errors:
-                raise QueryError(current_kusto_errors[0])
+            detail = _report_kusto_query_failures(
+                query_states=kusto_query_states, as_of=current_time, integration_errors=integration_error_details,
+                error_start=kusto_error_start, skipped_queries=skipped_kusto_queries, failed_query_ids=failed_kusto_query_ids,
+                uil=kusto_uil_binding is not None, has_signals=bool(kusto_signals or kusto_kpi_signals),
+            )
+            if detail is not None:
+                kusto_signals = (classify_signal(_build_integration_error_signal(
+                    program_id=program_id, source="kusto", error=detail, as_of=current_time)),)
         except (AuthError, QueryError, TimeoutError, typer.BadParameter) as exc:
             if isinstance(exc, CredentialExpired):
                 typer.echo(
@@ -1784,18 +1780,13 @@ def _gather_program_impl(
                                      classification.next_command if classification.category is not FailureCategory.TRANSIENT_AUTH else None),
                 )
             )
-            kusto_signals = (
-                classify_signal(
-                    _build_integration_error_signal(
-                        program_id=program_id,
-                        source="kusto",
-                        error=message,
-                        as_of=current_time,
-                    )
-                ),
-            )
-            kusto_kpi_signals = ()
+            if not kusto_signals and not kusto_kpi_signals:
+                kusto_signals = (classify_signal(_build_integration_error_signal(
+                    program_id=program_id, source="kusto", error=message, as_of=current_time,
+                )),)
             log.warning(message)
+        finally:
+            query_states.update(kusto_query_states)
         candidate_signals = (
             *candidate_signals,
             *kusto_signals,
@@ -2129,15 +2120,23 @@ def _gather_program_impl(
     # Must run after signal_store.append() so the contradiction engine reads the
     # post-persistence signal set rather than the pre-dedupe baseline.
     fence_gather_write("contradictions")
-    _refresh_contradiction_state(
-        program_id,
-        items=items,
-        workstreams=workstreams,
-        signal_store=signal_store,
-        signal_window_start=signal_window_start,
-        as_of=current_time,
-        programs_root=resolved_programs_root,
-    )
+    if _ado_item_read_complete(
+        binding_present=loader is not None or ado_uil_binding is not None,
+        discovery_results=ado_discovery_results,
+        integration_errors=integration_error_details,
+        injected_loader=loader is not None,
+    ):
+        _refresh_contradiction_state(
+            program_id,
+            items=items,
+            workstreams=workstreams,
+            signal_store=signal_store,
+            signal_window_start=signal_window_start,
+            as_of=current_time,
+            programs_root=resolved_programs_root,
+        )
+    else:
+        log.warning("Contradiction state not refreshed: ADO item read incomplete.")
 
     _complete_progress_step(
         "persist",
@@ -2503,6 +2502,7 @@ def _load_ado_items_via_uil(
     discovery_result_sink: list[Any] | None = None,
     channel_outcome_sink: list[Any] | None = None,
     deferred_verifications: list[Callable[[], None]] | None = None,
+    dry_run: bool = False,
 ) -> tuple[tuple[WorkItem, ...], tuple[WorkItem, ...], int]:
     if binding is None:
         from src.commands.channel_wiring import resolve_channel_binding
@@ -2528,6 +2528,7 @@ def _load_ado_items_via_uil(
         discovery_result_sink=discovery_result_sink,
         channel_outcome_sink=channel_outcome_sink,
         deferred_verifications=deferred_verifications,
+        force_discovery=force_discovery, dry_run=dry_run,
     )
 
 
@@ -3371,7 +3372,9 @@ def _make_cluster_filtered_executor(
                 numeric = "requires a finite numeric value in its declared result column" in str(exc)
                 message = (f"Kusto pre-flight failed for {query.cluster.strip()}/{query.database.strip()}; real query failed; "
                            f"category={classification.category.value}; exception={name}" if target in targets
-                           else str(exc) if numeric else f"Kusto gather failed{safe_failure_suffix(exc)}")
+                           else str(exc) if numeric else
+                           f"Kusto gather failed{safe_failure_suffix(exc)}"
+                           + (f": query {query.id}" if query.refresh_on_gather else ""))
                 errors.append(_build_integration_error(
                     source="kusto", stage="probe" if target in targets else "gather", error=message,
                     retryable=classification.retryable, failure_category=classification.category,

@@ -8,6 +8,7 @@
 
 ## Changelog
 
+- Last updated: 2026-12-27 - Specify per-query failure isolation, contradiction refresh admission and fetch timing (§11.3), the ADO request usage record (§3.5) and the Teams assignee label (§8.1).
 - Last updated: 2026-12-24 - Specify unfinished gather markers and draft guards (§11.3).
 - Last updated: 2026-12-24 - Specify checked fact listing and draft citation review, with hash-bound published bytes and marker stripping (§11.0).
 - Last updated: 2026-12-24 - Separate visible-narrative claim persistence from the original release-gate extraction (§9.6).
@@ -227,7 +228,7 @@
 | Category | Modules |
 |----------|---------|
 | Domain models | `models.py`, `models_v2.py`, `view_models.py`, `exceptions.py`, `evidence_models.py` (`WorkstreamEvidence`, `EtaRecord`, `SourceRef`, `EvidenceSourceType`, `parse_workiq_latest_date`, `extract_ado_ids`, `extract_icm_ids`, `build_placeholder_evidence`), `evidence_provenance.py` (`EvidenceProvenanceRecord`, `record_provenance`) |
-| Data acquisition | `ado_client.py`, `query_builder.py`, `kusto_client.py`, `kusto_rendering.py` |
+| Data acquisition | `ado_client.py`, `ado_usage.py` (request usage record, §3.5), `query_builder.py`, `kusto_client.py`, `kusto_rendering.py` |
 | Configuration | `config_loader.py`, `config_loader_v2.py`, `edition_resolver.py`, `knowledge_store.py`, `backfill_loader.py`, `kusto_query_loader.py` |
 | Contract loaders | `chapter_contract_loader.py`, `slice_contract_loader.py`, `template_contract_loader.py` |
 | Core engines | `delta_engine.py`, `evidence_engine.py`, `evidence_assembler.py`, `freshness_engine.py`, `scorecard_engine.py`, `forecast_engine.py`, `date_inference.py`, `business_days.py`, `contradiction_engine.py`, `readiness_engine.py`, `semantic_index.py` |
@@ -1512,6 +1513,8 @@ Each subresource (item, revisions, comments, relations, attachment metadata) kee
 - **Per-call timeout:** Configurable (default 30s)
 - **Circuit breaker** (`src/core/circuit_breaker.py`): file-backed state (`CLOSED` → `OPEN` → `HALF_OPEN`). Opens after `failure_threshold` consecutive failures; recovers after `recovery_timeout`.
 
+**Request usage record (`src/core/ado_usage.py`):** each `ADOClient` request appends one JSON line, on success or failure, to `~/.vertex/usage/<UTC date>-<process id>.jsonl`; retries inside the HTTP library stay within that line. Fields are `time` (UTC), `who` (`vertex <command>` when run through the CLI, otherwise the script file name or `python-inline`), `kind` (`wiql`, `odata`, `workitemsbatch`, `revisions`, `comments` or `other`), `query` (WIQL text for `wiql`, otherwise null), `ms` and `status` (HTTP code, `timeout` including 408 and 504, or `error`). The record includes allowlisted `Retry-After` and `X-RateLimit-*` headers when available to the recorder. Replies, error text, web addresses, sign-in data, folder paths and command arguments are never recorded as fields; WIQL text is kept as sent. A recording failure never fails the request and attempts at most one warning per process. The first write in a process deletes dated usage files older than 90 days. The files are listed in the privacy matrix and are not part of support bundles.
+
 ### 3.6 Kusto Client (`src/core/kusto_client.py`)
 
 ```python
@@ -2248,7 +2251,7 @@ Jinja2 `FileSystemLoader` search path (in order):
 - `base.email.j2` — 680px outer / 640px content table, Segoe UI font stack, inline CSS
 - `base.reviewer.j2` — Two-pane reviewer HTML (CSS vars, light theme)
 - `base.review_section.j2` — reviewer section shell
-- `base.teams.j2` — Teams/Adaptive Card Markdown
+- `base.teams.j2` — Teams/Adaptive Card Markdown; workstream item lines show `Assigned to: <name>` or `Unassigned` for the ADO assignee, which is not presented as the owner
 - `decision_brief.j2` — standalone decision brief
 - `proposals_review.j2` — proposal review surface
 
@@ -5029,6 +5032,12 @@ def gather_program(
 
 **KPI gather warning:** A caught KPI query failure emits a fixed warning without the query ID, exception text or traceback. When the exception text is empty, the KPI gather stage records a fixed nonempty failure message so Kusto, WIQL and ADO-PR query states remain failed and degraded, including for zero-allowed queries. The shared Kusto query-state recorder also treats an explicitly supplied empty error as a failure, including when forwarded by UIL hydration; an absent error still triggers normal result validation. KPI failures retain fixed diagnostics and separate category/exception fields; exact local contract/scalar diagnostics remain unchanged. Other diagnostics and historical data are not sanitized.
 
+**Per-query failure isolation:** A failed Kusto, ADO search or ADO pull request query does not remove other queries' results. UIL isolates per-query execution and result-processing exceptions. Gather reports query failures as `kusto` integration errors and may consolidate reports for a failed target. It emits an error-only signal only when there is a Kusto error, no result signal, and no successful Kusto or KPI query, including successful empty queries; a failure of the whole Kusto step emits it whenever no result signal exists.
+
+**Contradiction refresh admission:** Gather replaces stored contradictions only after complete ADO discovery in that run (every search full and uncapped) and successful item hydration; a program with only explicit item IDs qualifies. If discovery is not due, the list is kept as not refreshed. KPI, sprint and analytics failures do not count. `vertex reconcile --refresh` applies the same test and forces discovery to verify completeness, but never updates the channel registry, so items found for the first time wait for the next gather; `--dry-run` also skips the contradiction-state write. `reconcile` without `--refresh` shows a stored list when one exists. When the read is incomplete, gather logs and `reconcile` shows `Contradiction state not refreshed: ADO item read incomplete.` Analytics rebuild does not delete `contradiction_state`.
+
+**Fetch timing:** The `fetch` step is counted in the `ado` channel of run telemetry.
+
 **Kusto channel yield accounting:** An active Kusto channel derives its expected signal minimum from query states attempted in the current gather, clamped to `1..10`. Programs with one validated wired query therefore require one signal rather than the legacy ten-signal floor, while established multi-query catalogs retain the existing cap. Query errors and zero-row advisories remain visible through query state and doctor checks; this minimum does not redefine scalar cardinality or mark failed or zero-row queries as successful.
 
 **M365 configured-source helpers:** `gather.py` delegates configured meeting/chat counts and configured M365 artifact-ID collection to `gather_pipeline/m365_discovery_stage.py`, retaining its existing callback and thread-ID-normalizer seams. This changes code placement, not discovery behavior. The WorkIQ follow-on steps after query plans, with their step receipts, live in `gather_workiq_steps.py`.
@@ -5073,7 +5082,7 @@ Where:
 | `brief` | `brief.py` | Private operator brief over catchup, contradictions, claims, decision asks, and staged interventions |
 | `next` | `next.py` | Ranked, read-only next-step suggestions for an edition or static goal recipes from `program.yaml -> goals` |
 | `calibration` | `calibration.py` | Forecast/claim calibration reports and operator-facing accuracy summaries |
-| `reconcile` | `reconcile.py` | Cross-source contradiction review with refreshable contradiction state |
+| `reconcile` | `reconcile.py` | Cross-source contradiction review with refreshable contradiction state; an incomplete ADO item read keeps the stored state (§11.3) |
 | `freshness` | `freshness.py` | Build freshness report, group by DRI, optional Teams format |
 | `override` | `override.py` | Interactive per-dimension risk editor with evidence display |
 | `edit` | `edit.py` | Open narrative file in `$EDITOR`; scaffold if missing |

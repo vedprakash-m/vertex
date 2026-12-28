@@ -898,6 +898,22 @@ def test_replace_contradiction_state_writes_and_reads_packets(tmp_path: Path) ->
     assert packets[0].recommended_resolution.winning_source == DataSourceType.WORKIQ
 
 
+def test_measure_t2_rebuild_preserves_contradictions_and_high_gate(tmp_path: Path) -> None:
+    from src.core.quality_gates import evaluate_contradiction_gate
+    root = _seed_program_layout(tmp_path)
+    packet = ContradictionPacket(
+        work_item_id=1001, workstream_id="ws_demo",
+        contradictions=(Contradiction(field="target_date", source_a="ado", source_b="journal",
+                                      summary="stored", confidence=Confidence.HIGH, evidence_refs=()),),
+        confidence=Confidence.HIGH, recommended_resolution=None,
+        generated_at=datetime(2026, 5, 21, tzinfo=timezone.utc),
+    )
+    replace_contradiction_state("demo", (packet,), programs_root=root)
+    rebuild_program_analytics(program_id="demo", programs_root=root)
+    assert load_contradiction_state("demo", programs_root=root) == (packet,)
+    assert not evaluate_contradiction_gate(load_contradiction_state("demo", programs_root=root)).passed
+
+
 def test_get_recurring_gate_failures_returns_only_gates_at_threshold(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     for gate_id, cause in (("QG-4", "missing_owner"), ("QG-5", "stale_data")):

@@ -1242,8 +1242,22 @@ def test_workstream_items_render_details_links_in_html_and_bullets_in_teams() ->
         assert f"[ADO#{901000 + index}]({item_urls[901000 + index]})" in teams
     assert "Deployment item 6" not in html
     assert "Deployment item 6" not in teams
-    assert "Owner:" in teams
+    assert "Assigned to: Vertex Maintainer" in teams
+    assert "Owner:" not in teams
     assert "Status:" in teams
+
+
+def test_teams_workstream_labels_assignee_without_implying_owner() -> None:
+    original = _render_context()
+    assigned = replace(original.workstreams[0].items[0], assigned_to="casey")
+    unassigned = replace(original.workstreams[0].items[1], assigned_to=None)
+    workstream = replace(original.workstreams[0], items=(assigned, unassigned))
+    teams = TeamsRenderer("acme_weekly").render(replace(original, workstreams=(workstream,)))
+    assert "Assigned to: casey" in teams
+    assert "Unassigned" in teams
+    assert "Assigned to: Unassigned" not in teams
+    assert "Unowned" not in teams
+    assert "Owner:" not in teams
 
 
 def test_workstream_details_plain_ids_empty_and_missing_prose() -> None:

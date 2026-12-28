@@ -152,6 +152,7 @@ from src.commands.trust import trust_command, trust_bootstrap_command
 from src.commands.vitality import vitality_command
 from src.commands.watch import watch_command
 from src.core._db import database_read_snapshot
+from src.core.ado_usage import set_command as set_ado_usage_command
 from src.core.catchup_runner import maybe_catchup
 from src.core.edition_resolver import PROGRAMS_ROOT, resolve_edition_paths
 from src.core.adf_config import load_arch_data_fix
@@ -534,6 +535,7 @@ def main(
     no_catchup: bool = typer.Option(False, "--no-catchup", help="Skip the session-start catchup scan for this invocation."),
     edition: str = typer.Option("", "--edition", help="Default edition for natural-language routing (e.g. 'acme_weekly')."),
 ) -> None:
+    set_ado_usage_command(ctx.invoked_subcommand)
     if ctx.invoked_subcommand == "sources":
         if skip_issue_flag:
             raise typer.BadParameter("--skip-issue cannot be combined with a subcommand.")

@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -40,6 +41,7 @@ class ReconcileCommandArtifacts:
     packets: tuple[ContradictionPacket, ...]
     cached: bool
     generated_at: datetime
+    not_refreshed: bool = False
 
 
 def reconcile_command(
@@ -55,7 +57,8 @@ def reconcile_command(
     )
     typer.echo(render_reconcile_report(artifacts))
     if dry_run and not artifacts.cached:
-        typer.echo("Dry-run: skipped updating contradiction_state cache.")
+        if not artifacts.not_refreshed:
+            typer.echo("Dry-run: skipped updating contradiction_state cache.")
     raise typer.Exit(code=0)
 
 
@@ -74,7 +77,8 @@ def generate_reconcile_report(
     dependency_loader: DependencyLoader | None = None,
 ) -> ReconcileCommandArtifacts:
     current_time = _ensure_utc(as_of or datetime.now(timezone.utc))
-    cached_packets = () if refresh else load_contradiction_state(program_id, programs_root=programs_root)
+    stored_packets = load_contradiction_state(program_id, programs_root=programs_root)
+    cached_packets = () if refresh else stored_packets
     if cached_packets:
         cached_generated_at = max(packet.generated_at for packet in cached_packets)
         return ReconcileCommandArtifacts(
@@ -85,7 +89,32 @@ def generate_reconcile_report(
         )
 
     program, workstreams = (program_loader or gather_helpers._load_program_context)(program_id, programs_root)
-    items, _ = (item_loader or _load_live_program_items)(program, workstreams, current_time)
+    integration_errors: list[Any] = []
+    discovery_results: list[Any] = []
+    if item_loader is not None:
+        items, _ = item_loader(program, workstreams, current_time)
+        complete = True
+    else:
+        binding = (gather_helpers._resolve_uil_channel_binding_for_gather(
+            program, workstreams, "ado", programs_root=programs_root,  # type: ignore[arg-type]
+        ) if getattr(program, "ado", None) is not None else None)
+        if binding is not None:
+            items, _ = _load_live_program_items(
+                program, workstreams, current_time, programs_root=programs_root, binding=binding,
+                integration_error_sink=integration_errors, discovery_result_sink=discovery_results,
+            )
+        else:
+            items = ()
+        complete = gather_helpers._ado_item_read_complete(
+            binding_present=binding is not None, discovery_results=discovery_results,
+            integration_errors=integration_errors,
+        )
+    if not complete:
+        return ReconcileCommandArtifacts(
+            program_id=program_id, packets=stored_packets, cached=bool(stored_packets),
+            generated_at=max((packet.generated_at for packet in stored_packets), default=current_time),
+            not_refreshed=True,
+        )
     approved_signals = (signal_loader or _load_approved_signals)(
         program_id,
         current_time,
@@ -122,6 +151,10 @@ def render_reconcile_report(artifacts: ReconcileCommandArtifacts) -> str:
     lines = [header, "-" * len(header)]
     lines.append(f"Source: {'cached analytics state' if artifacts.cached else 'live recompute'}")
     lines.append(f"Generated: {artifacts.generated_at.strftime('%Y-%m-%d %H:%MZ')}")
+    if artifacts.not_refreshed:
+        lines.append("Contradiction state not refreshed: ADO item read incomplete.")
+        if not artifacts.packets:
+            return "\n".join(lines)
     if not artifacts.packets:
         lines.append("No active contradictions.")
         return "\n".join(lines)
@@ -146,11 +179,16 @@ def render_reconcile_report(artifacts: ReconcileCommandArtifacts) -> str:
     return "\n".join(lines)
 
 
-def _load_live_program_items(program: object, workstreams: tuple[Workstream, ...], as_of: datetime) -> tuple[tuple[WorkItem, ...], int]:
+def _load_live_program_items(
+    program: object, workstreams: tuple[Workstream, ...], as_of: datetime, *,
+    programs_root: Path, binding: object, integration_error_sink: list, discovery_result_sink: list,
+) -> tuple[tuple[WorkItem, ...], int]:
     items, _, ado_calls = gather_helpers._load_ado_items_via_uil(
         program, workstreams, as_of,  # type: ignore[arg-type]
         since=as_of - timedelta(days=getattr(getattr(program, "ado", None), "date_window_days", 90)),
-        programs_root=PROGRAMS_ROOT,
+        programs_root=programs_root, binding=binding,
+        integration_error_sink=integration_error_sink, discovery_result_sink=discovery_result_sink,
+        force_discovery=True, dry_run=True,
     )
     return items, ado_calls
 

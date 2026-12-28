@@ -18,6 +18,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from src.adapters.microsoft.ado_runtime import load_ado_credential_types
+from src.core import ado_usage
 from src.core.exceptions import AuthError, CredentialExpired, QueryError, QueryTimeoutError, WIQLResponseError
 from src.core.work_item_states import TERMINAL_WORK_ITEM_STATES_ADO
 
@@ -865,7 +866,38 @@ class ADOClient:
         """ADF-W2.1: split out from ``_request_json`` so pagination loops that
         need response HEADERS (e.g. comments' ``continuationToken``), not just
         the parsed body, can share the same auth/error handling."""
-        response = self._request_with_progress(method, url, **kwargs)
+        started = time.perf_counter()
+        response = None
+        status: int | str = "error"
+        try:
+            response = self._request_with_progress(method, url, **kwargs)
+            status = response.status_code
+        except (QueryTimeoutError, requests.Timeout):
+            status = "timeout"
+            raise
+        except requests.RequestException as error:
+            if error.response is not None:
+                response = error.response
+                status = response.status_code
+            raise
+        finally:
+            kind = next((name for name in ("_odata", "wiql", "workitemsbatch", "revisions", "comments")
+                         if f"/{name}" in url), "other").lstrip("_")
+            payload = kwargs.get("json")
+            query = payload.get("query") if kind == "wiql" and isinstance(payload, dict) else None
+            if status in (408, 504):
+                status = "timeout"
+            try:
+                headers = getattr(response, "headers", None)
+            except Exception:
+                headers = None
+            ado_usage.record(
+                kind=kind, query=query if isinstance(query, str) else None,
+                ms=int((time.perf_counter() - started) * 1000), status=status,
+                headers=headers,
+            )
+
+        assert response is not None
         if response.status_code == 401:
             www_auth = response.headers.get("WWW-Authenticate", "")
             raise CredentialExpired(

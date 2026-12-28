@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -581,7 +582,7 @@ def test_kusto_hydration_types_cancelled_futures(
 
 
 @pytest.mark.parametrize("max_concurrency", [1, 2])
-def test_kusto_hydration_does_not_swallow_unexpected_programming_errors(
+def test_kusto_hydration_isolates_unexpected_query_errors_and_keeps_siblings(
     tmp_path: Path,
     max_concurrency: int,
 ) -> None:
@@ -605,22 +606,31 @@ def test_kusto_hydration_does_not_swallow_unexpected_programming_errors(
         first_discovered_at=datetime(2026, 5, 24, tzinfo=timezone.utc),
         last_seen_at=datetime(2026, 5, 24, tzinfo=timezone.utc),
     )
+    good = replace(query, id="good")
+    good_registration = replace(registration, ref_id=good.id)
 
-    def fail(_rendered):
-        raise KeyError("unexpected implementation defect")
+    def execute(rendered):
+        if rendered.id == query.id:
+            raise KeyError("unexpected implementation defect 403 forbidden private")
+        return [{"Value": 7}]
 
     provider = KustoHydrationProvider(
-        executor=fail,
-        query_loader=lambda *_args, **_kwargs: (query,),
+        executor=execute,
+        query_loader=lambda *_args, **_kwargs: (query, good),
     )
 
-    with pytest.raises(KeyError, match="unexpected implementation defect"):
-        provider.hydrate(
-            (registration,),
-            datetime(2026, 5, 24, tzinfo=timezone.utc),
-            "demo",
-            KustoHydrationConfig(programs_root=tmp_path, max_concurrency=max_concurrency),
-        )
+    result = provider.hydrate(
+        (registration, good_registration),
+        datetime(2026, 5, 24, tzinfo=timezone.utc),
+        "demo",
+        KustoHydrationConfig(programs_root=tmp_path, max_concurrency=max_concurrency),
+    )
+    assert [item.query_id for item in result.resources.result_sets] == [good.id]
+    assert result.hydrated_ref_ids == ((good.id, "kusto_query"),)
+    assert result.failed_ref_ids == ((query.id, "kusto_query"),)
+    assert len(result.errors) == 1
+    assert result.errors[0].message == "Kusto query failed."
+    assert "unexpected" not in repr(result.errors)
 
 
 def test_kusto_hydration_marks_cardinality_failure(tmp_path: Path) -> None:

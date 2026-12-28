@@ -234,8 +234,6 @@ class KustoHydrationProvider:
             except asyncio.CancelledError as error:
                 failure = _failed_query_execution(registration.ref_id, error)
             except Exception as error:
-                if not _is_expected_query_failure(error):
-                    raise
                 failure = _failed_query_execution(registration.ref_id, error)
             if failure is not None:
                 failed_ref_ids.append((registration.ref_id, registration.ref_kind))
@@ -313,8 +311,6 @@ class KustoHydrationProvider:
             except asyncio.CancelledError as error:
                 failure = _failed_query_execution(registration.ref_id, error)
             except Exception as error:
-                if not _is_expected_query_failure(error):
-                    raise
                 failure = _failed_query_execution(registration.ref_id, error)
             if failure is not None:
                 failed_ref_ids.append((registration.ref_id, registration.ref_kind))
@@ -608,8 +604,6 @@ class KustoHydrationProvider:
                 cancellation=cancellation,
             )
         except Exception as error:
-            if not _is_expected_query_failure(error):
-                raise
             return _failed_query_execution(
                 registration.ref_id,
                 error,
@@ -632,8 +626,6 @@ class KustoHydrationProvider:
                 cancellation=cancellation,
             )
         except Exception as error:
-            if not _is_expected_query_failure(error):
-                raise
             return _failed_query_execution(
                 registration.ref_id,
                 error,
@@ -663,6 +655,8 @@ def _failed_query_execution(
         )
     elif preserve_message:
         message = str(error)
+    elif not _is_expected_query_failure(error):
+        message = "Kusto query failed."
     else:
         message = f"Kusto query failed{safe_failure_suffix(error)}."
     return _QueryExecution(

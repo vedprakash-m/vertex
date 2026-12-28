@@ -504,7 +504,6 @@ def rebuild_program_analytics(
             "confirmed_actions",
             "dri_response_log",
             "autonomy_audit",
-            "contradiction_state",
         ):
             connection.execute(f"DELETE FROM {table_name}")
 

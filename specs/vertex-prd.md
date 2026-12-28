@@ -7,6 +7,7 @@
 
 ## Changelog
 
+- Last updated: 2026-12-27 - State the four effectiveness goals (§19.2) and require that failed reads neither remove other query results nor clear stored contradictions (§9.1).
 - Last updated: 2026-12-24 - Add checked fact listing and draft citation review to the Program Context exchange (§9.32, §10.2).
 - Last updated: 2026-12-24 - Require direct read-only WorkIQ mail and calendar candidate evidence and honest failure reporting.
 - Last updated: 2026-12-24 - Keep removed-section claims out of post-confirm persistence without narrowing the release gate (§9.12).
@@ -1037,6 +1038,8 @@ Three contract files define structural rules:
 - IcM signals resolve `owning_team` to workstream via `teams.yaml`
 - WorkIQ signals require explicit human review before reaching published output
 - All signal `text` is PII-scrubbed at gather time (max 500 chars)
+- One failed Kusto, ADO search or ADO pull request query never removes other queries' results.
+- An incomplete ADO item read never clears stored contradictions. If the run continues, it reports that they were not refreshed. Analytics rebuild preserves them.
 - Optional WorkIQ, Kusto, and IcM integrations degrade without blocking the core ADO gather; remediation hints are persisted with the gather result and surfaced through `vertex doctor`, `vertex triage`, `vertex status`, and `vertex fleet`.
 - The shared Kusto client refuses SDK-reported partial completion before returning evidence. Optional authored `result_limits` enforces exact projected column order, combined row count and decoded-byte limits without inventing legacy budgets; `kusto_no_safety` cannot disable declared limits. Existing scalar-required declarations survive query/report loading. Refusals use hydration failure/report degradation, not a successful subset or metric verdict; full typed semantics, freshness and provider cancellation remain separate obligations.
 - Injected Kusto executors do not bypass authored row admission at hydration, direct/KPI signal/history, report primary/fallback or live chart-gather boundaries. Refused rows cannot become successful observations, refresh successful history/time or reach chart sanitization/cache writes. Previous valid history/cache bytes survive refusal and independent valid queries continue. Empty consumer-only lists and previously cached artifacts do not establish original SDK schema/completeness or current contract lineage.
@@ -2800,6 +2803,8 @@ Automated criteria below use an isolated copy of the tracked `programs/_template
 | Synthetic dry-run smoke completes | `vertex report --edition example_tpm_weekly --dry-run` succeeds in an isolated copy of the tracked template; live-program qualification remains private |
 | V-11 production readiness | All coding-implementable workstreams (WS-1…WS-25) code-complete; contract tests + unit tests passing (exact counts derived at CI time by `scripts/derive_spec_counts.py`; as of 2026-06-16: ~1,259 contracts + ~4,700+ unit); remaining items are OPERATOR/HUMAN GATE/CALENDAR gates in the private ADR-0021 work ledger |
 | RELO-W6 local qualification enrollment | Every W6.1-W6.12 packet has a strict template/verifier; nonlocal owner/live/provider/UAT/restore evidence remains explicitly unassessed |
+
+**Effectiveness goals:** (1) true and proven: what leaders are told is right and can be shown to be; (2) nothing important missed; (3) early: leaders hear in time to act; (4) worth the effort it takes. Results for these goals are never combined into one score. Vertex does not compute them.
 
 ### 19.3 Phase Scope Boundaries
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-27: failed reads keep good results, and an ADO request record
+
+| Feature | Change |
+|---|---|
+| Failed queries | One failed Kusto, ADO search or ADO pull request query no longer removes other queries' results; it is reported as a Kusto error. |
+| Contradiction state | An incomplete ADO item read never clears stored contradictions. If the run continues, it reports that they were not refreshed. Analytics rebuild preserves them. |
+| Teams Markdown label | Workstream item lines show `Assigned to:` or `Unassigned` instead of `Owner:`. |
+| Fetch timing | The `fetch` step is counted as ADO time. |
+| ADO request record | Each `ADOClient` request adds a line to a private file under `~/.vertex/usage/`, kept for 90 days, best effort and not in support bundles. |
+| Agent rules | Agents read ADO only through `ADOClient` or a Vertex command, report delayed searches and draft early warnings for the operator to send. |
+
+Modified files: `.github/copilot-instructions.md`, `CHANGELOG.md`, `cli.py`, `governance/privacy-matrix.md`, `specs/{vertex-prd,vertex-tech-spec}.md`, `src/commands/{gather,reconcile}.py`, `src/commands/gather_pipeline/{kusto_query_helpers,lifecycle_policy,run_telemetry_wiring,uil_loader_stage}.py`, `src/core/{ado_client,ado_usage,analytics_store,kusto_hydration}.py`, `templates/base.teams.j2`.
+
+Tests: `tests/conftest.py`, `tests/contracts/test_gather_run_telemetry_wiring.py`, `tests/unit/{test_ado_usage,test_analytics_store,test_commands_gather,test_commands_reconcile,test_gather_uil_loader_stage,test_kusto_error_privacy,test_kusto_hydration,test_kusto_parallel_contract,test_kusto_runtime_error_privacy,test_renderers}.py`.
+
 ## 2026-12-25: group review, date-bound mail search and clearer pages
 
 | Feature | Change |

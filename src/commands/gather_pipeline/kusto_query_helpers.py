@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from datetime import datetime, time, timezone
 import json
+import logging
 from time import perf_counter
 from typing import Any, Callable
 from uuid import NAMESPACE_URL, uuid5
+
+import typer
 
 from src.commands.gather_pipeline.ado_pipeline_stage import _parse_datetime
 from src.commands.gather_pipeline.support import (
@@ -17,7 +20,8 @@ from src.commands.gather_pipeline.support import (
 )
 from src.commands.gather_workiq_helpers import _truncate_signal_text
 from src.core.exceptions import QueryError
-from src.core.failure_taxonomy import safe_failure_suffix
+from src.core.failure_taxonomy import FailureCategory, classify_category, classify_exception, safe_failure_suffix
+from src.core.gather_channel_support import build_integration_error
 from src.core.integration_types import KustoResultSchema, KustoResultSet
 from src.core.kusto_hydration import compute_kusto_slo_breach
 from src.core.kusto_ref_utils import extract_kusto_entity_refs as _extract_kusto_entity_refs
@@ -26,7 +30,7 @@ from src.core.kusto_result_contract import admit_kusto_execution, build_kusto_re
 from src.core.kusto_declared import apply_freshness, check_local_limits, declared_freshness, declared_metric_result_error, raw_metric, semantic_kind, semantic_rows, semantic_text, source_timestamp
 from src.core.kusto_signal_extractor import format_kusto_result_text
 from src.core.metric_binding_validator import coerce_metric_value
-from src.core.models_v2 import KustoQuery, Signal
+from src.core.models_v2 import IntegrationError, KustoQuery, Signal
 from src.core.signal_ref_utils import merge_entity_refs
 
 KustoQueryExecutor = Callable[
@@ -34,6 +38,7 @@ KustoQueryExecutor = Callable[
 ]
 
 _DEFAULT_KUSTO_EXPECTED_MAX_AGE_HOURS = 24
+_log = logging.getLogger(__name__)
 
 
 def build_kusto_signals(
@@ -57,11 +62,17 @@ def build_kusto_signals(
             | None
         ) = None
         provider_failed = False
+        failure_category = None
         rows: list[dict[str, Any]]
         try:
             execution = executor(query)
         except QueryError as exc:
             provider_failed = True
+            execution_error = f"Kusto query failed{safe_failure_suffix(exc)}."
+            rows = []
+        except Exception as exc:
+            provider_failed = True
+            failure_category = classify_exception(exc).category
             execution_error = f"Kusto query failed{safe_failure_suffix(exc)}."
             rows = []
         if not provider_failed:
@@ -101,6 +112,8 @@ def build_kusto_signals(
             error=execution_error,
             result_schema=result_schema,
         )
+        if failure_category is not None and query_state_sink is not None:
+            query_state_sink[query.id]["failure_category"] = failure_category.value
         signal = (
             None
             if execution_error is not None
@@ -115,6 +128,63 @@ def build_kusto_signals(
         if signal is not None:
             signals.append(signal)
     return tuple(signals)
+
+
+def report_kusto_query_failures(
+    *,
+    query_states: dict[str, dict[str, Any]],
+    as_of: datetime,
+    integration_errors: list[IntegrationError],
+    error_start: int,
+    skipped_queries: dict[str, str],
+    failed_query_ids: set[str],
+    uil: bool,
+    has_signals: bool,
+) -> str | None:
+    for query_id, reason in skipped_queries.items():
+        if query_id in query_states:
+            query_states[query_id]["last_error"] = reason
+    current_errors = [
+        (query_id, str(state["last_error"]), state)
+        for query_id, state in query_states.items()
+        if state.get("last_attempted_at") == as_of and state.get("last_error")
+    ]
+    reported: set[int] = set()
+    for query_id, error, state in current_errors:
+        if query_id in skipped_queries:
+            continue
+        if uil:
+            match = next((index for index, item in enumerate(integration_errors)
+                          if index >= error_start and index not in reported and item.source == "kusto"
+                          and item.stage == "hydration" and item.message == error), None)
+            if match is not None:
+                reported.add(match)
+                continue
+        if query_id in failed_query_ids and any(item.source == "kusto" for item in integration_errors[error_start:]):
+            continue
+        expired = state.get("failure_exception") == "CredentialExpired" or "credential expired" in error.lower()
+        if expired:
+            typer.echo("[ACTION REQUIRED] A credential for Kusto gathering expired. "
+                       "Renew the token and re-run gather. Run: vertex doctor --adapter-cert", err=True)
+        category = next((item for item in FailureCategory if item.value == state.get("failure_category")), None)
+        classification = classify_category(category) if category is not None else None
+        action = ("Renew the token and re-run gather. Run: vertex doctor --adapter-cert" if expired
+                  else classification.next_command if classification is not None
+                  and category not in {FailureCategory.TRANSIENT_AUTH, FailureCategory.UNKNOWN} else None)
+        integration_errors.append(build_integration_error(
+            source="kusto", stage="gather", error=f"Kusto query {query_id} failed: {error}",
+            failure_category=category, operator_action=action,
+        ))
+        _log.warning("Kusto gather failed")
+    if (
+        (current_errors or any(item.source == "kusto" for item in integration_errors[error_start:]))
+        and not has_signals and not any(state.get("last_attempted_at") == as_of
+                                       and state.get("last_cycle_succeeded") is True
+                                       for state in query_states.values())
+    ):
+        return next((item.message for item in integration_errors[error_start:]
+                     if item.source == "kusto"), "Kusto gather failed")
+    return None
 
 
 def record_kusto_query_state(

@@ -547,8 +547,10 @@ def test_completed_unexpected_exception_obeys_deadline(tmp_path: Path, monkeypat
         assert result.failed_ref_ids == (("race", "kusto_query"),)
         assert "worker finished after its deadline" in result.errors[0].message
     else:
-        with pytest.raises(AssertionError, match="unexpected worker error"):
-            provider.hydrate((_registration(query.id),), _NOW, "demo", config)
+        result = provider.hydrate((_registration(query.id),), _NOW, "demo", config)
+        assert result.failed_ref_ids == (("race", "kusto_query"),)
+        assert result.errors[0].message == "Kusto query failed."
+        assert "unexpected worker error" not in repr(result.errors)
 
 
 def test_deadlines_watched_independently_of_registration_order(tmp_path: Path, monkeypatch) -> None:

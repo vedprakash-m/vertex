@@ -10,6 +10,32 @@ from src.commands.gather_pipeline.models import GatherArtifacts
 from src.core.edition_resolver import PROGRAMS_ROOT, load_program
 from src.core.exceptions import StateError
 from src.core.gather_run_manifest import GatherRunManifest
+from src.core.models_v2 import IntegrationError
+
+
+def ado_item_read_complete(
+    *,
+    binding_present: bool,
+    discovery_results: list[Any],
+    integration_errors: list[IntegrationError],
+    injected_loader: bool = False,
+) -> bool:
+    if injected_loader:
+        return True
+    if not binding_present or not discovery_results or any(
+        error.source == "ado" and error.stage in {"discovery", "hydration"}
+        for error in integration_errors
+    ):
+        return False
+    return all(
+        getattr(result, "completeness", "full") != "partial"
+        and not getattr(result, "errors", ())
+        and all(
+            query.completeness_state == "FULL" and not query.cap_reached and not query.failure_category
+            for query in getattr(result, "query_results", ())
+        )
+        for result in discovery_results
+    )
 
 
 def semantic_gather_exit_code(

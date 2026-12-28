@@ -67,6 +67,7 @@ Every field in every payload Vertex handles falls into exactly one of these clas
 | `runtime/tier_decisions.jsonl` *(ADF-W5.9)* | INTERNAL (routing-decision telemetry, no PII) | 45 days | n/a (no PII) |
 | `_state/ai_telemetry.jsonl` *(ADF-W5.9)* | INTERNAL (provider/latency/cost telemetry, no PII) | 90 days | n/a (no PII) |
 | `runtime/run_telemetry.jsonl` *(ADF-W5.9)* | INTERNAL (per-gather channel performance telemetry, no PII) | 90 days | n/a (no PII) |
+| `~/.vertex/usage/<date>-<process id>.jsonl` | INTERNAL (private to this Windows user; ADO search text may contain names) | 90 days | full-file deletion; never included in support bundles |
 | `_alerts/alerts.jsonl` *(ADF-W5.9)* | INTERNAL (no PII) | open-forever; 90 days after `resolved_at` | n/a (no PII); eligibility keyed on `resolved_at`, not `created_at` |
 | `runtime/context_manifests/` *(ADF-W5.9)* | INTERNAL (evidence ids/token counts/classification labels, no PII or raw content) | 90 days | n/a (no PII); content-addressed directory (one `<hash>.json` per compile), age-checked per-file via `compiled_at` inside each file, not filename |
 | `magazine/intake/<list>/<item>/*.yaml` | PII (contributor revision, decision and reasoning) | life of program | removal procedure |

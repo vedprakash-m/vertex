@@ -60,6 +60,17 @@ def test_observe_step_writes_to_mapped_channel() -> None:
     assert acc["ado"] == [250]
 
 
+def test_observe_fetch_counts_as_ado_without_changing_other_steps() -> None:
+    from unittest.mock import patch
+
+    acc = build_run_telemetry_accumulator()
+    with patch("src.commands.gather_pipeline.run_telemetry_wiring.perf_counter", side_effect=[105.0, 106.0, 107.0]):
+        assert observe_step(acc, step_name="fetch", started_at=100.0) == 5000
+        assert observe_step(acc, step_name="ado", started_at=105.0) == 1000
+        assert observe_step(acc, step_name="prepare", started_at=105.0) is None
+    assert acc == {"ado": [5000, 1000], "workiq": [], "kusto": [], "icm": []}
+
+
 def test_observe_step_is_noop_for_unmapped_steps() -> None:
     acc = build_run_telemetry_accumulator()
     assert observe_step(acc, step_name="prepare", started_at=0.0) is None

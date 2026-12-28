@@ -1720,6 +1720,322 @@ def test_gather_program_refreshes_contradiction_cache(monkeypatch, tmp_path: Pat
     assert packets[0].contradictions[0].source_b == "journal/claim"
 
 
+def _measure_program() -> Program:
+    return Program(
+        schema_version="2.0", id="acme", name="Sample",
+        ado=ADOConfig(organization="org", project="proj", area_paths=("Sample",),
+                      work_item_types=("Feature",), excluded_states=(), date_window_days=14),
+        kusto=KustoConfig(enabled=True),
+    )
+
+
+def _measure_query(query_id: str, engine: str = "kusto") -> KustoQuery:
+    return KustoQuery(
+        id=query_id, cluster="cluster", database="db", kql="print Value=1",
+        section="KPI", render_as="metric_highlight", confidence="high",
+        engine=engine, workstream_ids=("sample",), result_column="Value",
+        refresh_on_gather=True, validated=True,
+        wiql="SELECT [System.Id] FROM WorkItems" if engine == "wiql" else None,
+    )
+
+
+def _measure_packet(work_item_id: int = 123) -> object:
+    from src.core.models_v2 import Contradiction, ContradictionPacket
+    return ContradictionPacket(
+        work_item_id=work_item_id, workstream_id="sample",
+        contradictions=(Contradiction(field="target_date", source_a="ado", source_b="journal",
+                                      summary="conflict", confidence=Confidence.HIGH, evidence_refs=()),),
+        confidence=Confidence.HIGH, recommended_resolution=None,
+        generated_at=datetime(2026, 5, 21, tzinfo=timezone.utc),
+    )
+
+
+@pytest.mark.parametrize("failed_engine", ["kusto", "wiql", "ado_pr"])
+def test_measure_t1_failed_query_preserves_other_kpis_and_report(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failed_engine: str,
+) -> None:
+    from src.core.quality_gates import evaluate_contradiction_gate
+    program = _measure_program()
+    workstreams = (Workstream(id="sample", name="Sample", area_paths=("Sample",), ado_repository_ids=("repo",)),)
+    queries = tuple(_measure_query(engine, engine) for engine in ("kusto", "wiql", "ado_pr"))
+    monkeypatch.setattr(gather, "_load_program_context", lambda *_: (program, workstreams))
+    monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *_: (14, 30))
+    monkeypatch.setattr(gather, "_load_refresh_kpi_queries", lambda *args, **kwargs: tuple(
+        query for query in queries if kwargs.get("engine") is None or query.engine == kwargs["engine"]
+    ))
+    monkeypatch.setattr(gather, "_load_kusto_queries", lambda *args, **kwargs: ())
+    def executor(query):
+        if query.id == failed_engine:
+            raise RuntimeError("query exploded")
+        return [{"Value": 7}]
+    class Client:
+        def __init__(self, *args, **kwargs): pass
+        def execute_wiql(self, *args, **kwargs):
+            if failed_engine == "wiql":
+                raise RuntimeError("query exploded")
+            return [123]
+        def list_pull_requests(self, *args, **kwargs):
+            if failed_engine == "ado_pr":
+                raise RuntimeError("query exploded")
+            return [{"pullRequestId": 1, "status": "active", "creationDate": "2026-05-20T00:00:00Z",
+                     "repository": {"id": "repo", "name": "repo"}}]
+    monkeypatch.setattr(gather, "ADOClient", Client)
+    artifacts = gather.gather_program(
+        "acme", programs_root=tmp_path, as_of=datetime(2026, 5, 21, tzinfo=timezone.utc),
+        loader=lambda *_: ((), 0), include_kusto=True, kusto_query_executor=executor,
+    )
+    assert {s.metadata["query_id"] for s in read_signals("acme", programs_root=tmp_path)
+            if s.source == "kusto_kpi"} == {q.id for q in queries if q.id != failed_engine}
+    assert not any(s.source == "system" for s in read_signals("acme", programs_root=tmp_path))
+    assert any(e.source == "kusto" and failed_engine in e.message for e in artifacts.integration_errors)
+    assert not gather._has_required_ado_degradation(artifacts)
+    assert evaluate_contradiction_gate(()).passed
+    from src.commands.report_pipeline.assemble_stage import _kpi_tiles_for_section
+    from src.core.view_models import WorkstreamData
+    from src.core.models import ReviewState
+    section = WorkstreamData(section_id="sample", title="Sample", blurb="", dependency_cascades=(),
+                             items=(), citations=(), review_state=ReviewState.PENDING)
+    tiles = _kpi_tiles_for_section(section, approved_signals=tuple(
+        s for s in read_signals("acme", programs_root=tmp_path) if s.source == "kusto_kpi"
+    ), workstreams=workstreams, configured_queries=())
+    assert {tile.query_id for tile in tiles} == {q.id for q in queries if q.id != failed_engine}
+    assert all(tile.value != "n/a" for tile in tiles)
+
+
+def test_measure_t1_empty_query_succeeds_and_all_failed_shows_only_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    program = _measure_program()
+    workstreams = (Workstream(id="sample", name="Sample", area_paths=("Sample",)),)
+    queries = (_measure_query("empty"), _measure_query("failed"))
+    monkeypatch.setattr(gather, "_load_program_context", lambda *_: (program, workstreams))
+    monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *_: (14, 30))
+    monkeypatch.setattr(gather, "_load_refresh_kpi_queries", lambda *args, **kwargs: queries)
+    monkeypatch.setattr(gather, "_load_kusto_queries", lambda *args, **kwargs: ())
+    def executor(query):
+        if query.id == "failed":
+            raise RuntimeError("query exploded")
+        return []
+    artifacts = gather.gather_program(
+        "acme", programs_root=tmp_path, as_of=datetime(2026, 5, 21, tzinfo=timezone.utc),
+        loader=lambda *_: ((), 0), include_kusto=True, kusto_query_executor=executor,
+    )
+    assert not any(s.source == "system" for s in read_signals("acme", programs_root=tmp_path))
+    assert any(e.source == "kusto" and "failed" in e.message for e in artifacts.integration_errors)
+    monkeypatch.setattr(gather, "_load_refresh_kpi_queries", lambda *args, **kwargs: (queries[1],))
+    artifacts = gather.gather_program(
+        "acme", programs_root=tmp_path, as_of=datetime(2026, 5, 22, tzinfo=timezone.utc),
+        loader=lambda *_: ((), 0), include_kusto=True, kusto_query_executor=executor,
+    )
+    assert any(s.source == "system" and s.metadata["integration_source"] == "kusto"
+               for s in read_signals("acme", programs_root=tmp_path))
+
+
+def test_measure_t1_executor_exception_does_not_stop_regular_kusto_queries() -> None:
+    now = datetime(2026, 5, 21, tzinfo=timezone.utc)
+    state = {}
+    def executor(query):
+        if query.id == "failed":
+            raise RuntimeError("query exploded")
+        return [{"Value": 7}]
+    signals = gather._build_kusto_signals_impl(
+        queries=(_measure_query("failed"), _measure_query("good")),
+        program_id="acme", as_of=now, executor=executor, query_state_sink=state,
+    )
+    assert [s.metadata["query_id"] for s in signals] == ["good"]
+    assert state["failed"]["last_cycle_succeeded"] is False
+    assert state["good"]["last_cycle_succeeded"] is True
+
+
+def test_measure_t1_kpi_credential_expiry_keeps_operator_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from src.core.exceptions import CredentialExpired
+    program = _measure_program()
+    workstreams = (Workstream(id="sample", name="Sample", area_paths=("Sample",)),)
+    monkeypatch.setattr(gather, "_load_program_context", lambda *_: (program, workstreams))
+    monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *_: (14, 30))
+    monkeypatch.setattr(gather, "_load_refresh_kpi_queries", lambda *args, **kwargs: (_measure_query("wiql", "wiql"),))
+    monkeypatch.setattr(gather, "_load_kusto_queries", lambda *args, **kwargs: ())
+    class Client:
+        def __init__(self, *args, **kwargs): pass
+        def execute_wiql(self, *args, **kwargs):
+            raise CredentialExpired("private")
+    monkeypatch.setattr(gather, "ADOClient", Client)
+    artifacts = gather.gather_program(
+        "acme", programs_root=tmp_path, as_of=datetime(2026, 5, 21, tzinfo=timezone.utc),
+        loader=lambda *_: ((), 0), include_kusto=True, kusto_query_executor=lambda *_: [],
+    )
+    assert "vertex doctor --adapter-cert" in capsys.readouterr().err
+    assert any(e.source == "kusto" and "Renew the token" in e.operator_action
+               for e in artifacts.integration_errors)
+
+
+@pytest.mark.parametrize("failure", ["discovery", "hydration", "no_reply", "cap", "category", "partial"])
+def test_measure_t2_gather_keeps_high_gate_on_failed_authoritative_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, failure: str,
+) -> None:
+    from src.core.analytics_store import replace_contradiction_state
+    from src.core.integration_types import DiscoveryQueryResult
+    from src.core.quality_gates import evaluate_contradiction_gate
+    program = _measure_program()
+    workstreams = (Workstream(id="sample", name="Sample", area_paths=("Sample",)),)
+    monkeypatch.setattr(gather, "_load_program_context", lambda *_: (program, workstreams))
+    monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *_: (14, 30))
+    monkeypatch.setattr(gather, "_resolve_uil_channel_binding_for_gather", lambda *_a, **_k: object())
+    replace_contradiction_state("acme", (_measure_packet(),), programs_root=tmp_path)
+    def loader(*_args, **kwargs):
+        if failure == "no_reply":
+            return (), (), 0
+        kwargs["discovery_result_sink"].append(SimpleNamespace(query_results=(
+            DiscoveryQueryResult("query", "scope", "h", datetime(2026, 5, 21, tzinfo=timezone.utc),
+                                 1, (), "m", failure == "cap", "PARTIAL" if failure == "partial" else "FULL",
+                                 "timeout" if failure == "category" else None),
+        )))
+        if failure in {"discovery", "hydration"}:
+            kwargs["integration_error_sink"].append(IntegrationError(source="ado", stage=failure, message="failed", retryable=True))
+        return (), (), 0
+    monkeypatch.setattr(gather, "_load_ado_items_via_uil", loader)
+    gather.gather_program("acme", programs_root=tmp_path, as_of=datetime(2026, 5, 21, tzinfo=timezone.utc))
+    assert load_contradiction_state("acme", programs_root=tmp_path) == (_measure_packet(),)
+    assert not evaluate_contradiction_gate(load_contradiction_state("acme", programs_root=tmp_path)).passed
+    assert "not refreshed" in caplog.text
+
+
+def test_measure_t2_gather_complete_empty_clears_cache_and_unrelated_errors_do_not_block(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from src.core.analytics_store import replace_contradiction_state
+    from src.core.integration_types import DiscoveryQueryResult
+    now = datetime(2026, 5, 21, tzinfo=timezone.utc)
+    program = _measure_program()
+    workstreams = (Workstream(id="sample", name="Sample", area_paths=("Sample",)),)
+    monkeypatch.setattr(gather, "_load_program_context", lambda *_: (program, workstreams))
+    monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *_: (14, 30))
+    monkeypatch.setattr(gather, "_resolve_uil_channel_binding_for_gather", lambda *_a, **_k: object())
+    replace_contradiction_state("acme", (_measure_packet(),), programs_root=tmp_path)
+    def loader(*_args, **kwargs):
+        kwargs["discovery_result_sink"].append(SimpleNamespace(query_results=(
+            DiscoveryQueryResult("query", "scope", "h", now, 0, (), "m", False, "FULL"),
+        )))
+        for stage in ("kpi", "sprints", "analytics", "pipelines"):
+            kwargs["integration_error_sink"].append(IntegrationError(source="ado", stage=stage, message="failed", retryable=True))
+        return (), (), 0
+    monkeypatch.setattr(gather, "_load_ado_items_via_uil", loader)
+    gather.gather_program("acme", programs_root=tmp_path, as_of=now)
+    assert load_contradiction_state("acme", programs_root=tmp_path) == ()
+
+
+def test_measure_t1_unrelated_success_does_not_hide_all_kusto_failures(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    now = datetime(2026, 5, 21, tzinfo=timezone.utc)
+    program = _measure_program()
+    workstreams = (Workstream(id="sample", name="Sample", area_paths=("Sample",)),)
+    monkeypatch.setattr(gather, "_load_program_context", lambda *_: (program, workstreams))
+    monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *_: (14, 30))
+    monkeypatch.setattr(gather, "_load_kusto_queries", lambda *args, **kwargs: ())
+    monkeypatch.setattr(gather, "_load_refresh_kpi_queries", lambda *args, **kwargs: (_measure_query("failed"),))
+    def dependency(*args, **kwargs):
+        kwargs["query_state_sink"]["dependency"] = {"last_attempted_at": now, "last_cycle_succeeded": True}
+        return ()
+    monkeypatch.setattr(gather, "_build_dependency_signals", dependency)
+    def executor(query):
+        raise RuntimeError("query exploded")
+    artifacts = gather.gather_program(
+        "acme", programs_root=tmp_path, as_of=now, loader=lambda *_: ((), 0),
+        include_kusto=True, kusto_query_executor=executor,
+    )
+    assert any(s.source == "system" and s.metadata["integration_source"] == "kusto"
+               for s in read_signals("acme", programs_root=tmp_path))
+    assert sum(e.source == "kusto" for e in artifacts.integration_errors) == 1
+
+
+def test_measure_t1_uil_hydration_error_is_not_reported_twice(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    now = datetime(2026, 5, 21, tzinfo=timezone.utc)
+    program = _measure_program()
+    workstreams = (Workstream(id="sample", name="Sample", area_paths=("Sample",)),)
+    monkeypatch.setattr(gather, "_load_program_context", lambda *_: (program, workstreams))
+    monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *_: (14, 30))
+    monkeypatch.setattr(gather, "_resolve_uil_channel_binding_for_gather", lambda *_a, **_k: object())
+    monkeypatch.setattr(gather, "_load_refresh_kpi_queries", lambda *args, **kwargs: ())
+    def uil(*args, **kwargs):
+        query = _measure_query("failed")
+        kwargs["query_state_sink"][query.id] = {
+            "last_attempted_at": now, "last_cycle_succeeded": False, "last_error": "Kusto query failed.",
+        }
+        kwargs["integration_error_sink"].append(IntegrationError(
+            source="kusto", stage="hydration", message="Kusto query failed.", retryable=True,
+        ))
+        return (), 0
+    monkeypatch.setattr(gather, "_load_kusto_signals_via_uil", uil)
+    artifacts = gather.gather_program(
+        "acme", programs_root=tmp_path, as_of=now, loader=lambda *_: ((), 0),
+        include_kusto=True, kusto_query_executor=lambda *_: [],
+    )
+    assert sum(e.source == "kusto" for e in artifacts.integration_errors) == 1
+
+
+def test_measure_t2_gather_explicit_ids_without_queries_are_complete(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from src.core.analytics_store import replace_contradiction_state
+    program = _measure_program()
+    workstreams = (Workstream(id="sample", name="Sample", area_paths=("Sample",)),)
+    monkeypatch.setattr(gather, "_load_program_context", lambda *_: (program, workstreams))
+    monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *_: (14, 30))
+    monkeypatch.setattr(gather, "_resolve_uil_channel_binding_for_gather", lambda *_a, **_k: object())
+    replace_contradiction_state("acme", (_measure_packet(),), programs_root=tmp_path)
+    def loader(*args, **kwargs):
+        kwargs["discovery_result_sink"].append(SimpleNamespace(query_results=()))
+        return (), (), 0
+    monkeypatch.setattr(gather, "_load_ado_items_via_uil", loader)
+    gather.gather_program("acme", programs_root=tmp_path, as_of=datetime(2026, 5, 21, tzinfo=timezone.utc))
+    assert load_contradiction_state("acme", programs_root=tmp_path) == ()
+
+
+def test_measure_t1_confirm_side_kpi_never_shows_seeded_old_value_after_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from src.commands.report_pipeline.assemble_stage import _kpi_tiles_for_section
+    from src.core.kusto_query_loader import load_kpi_queries
+    from src.core.models import ReviewState
+    from src.core.view_models import WorkstreamData
+    program = _measure_program()
+    workstreams = (Workstream(id="sample", name="Sample", area_paths=("Sample",)),)
+    program_dir = tmp_path / "acme"
+    program_dir.mkdir()
+    (program_dir / "kpis.yaml").write_text(
+        'kpis:\n  - id: metric\n    metric_id: sample.metric\n    workstream_ids: [sample]\n'
+        '    cluster: cluster\n    database: db\n    kql: print Value=1\n    section: KPI\n'
+        '    render_as: metric_highlight\n    confidence: high\n    validated: true\n'
+        '    refresh_on_gather: true\n    result_column: Value\n', encoding="utf-8",
+    )
+    monkeypatch.setattr(gather, "_load_program_context", lambda *_: (program, workstreams))
+    monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *_: (14, 30))
+    monkeypatch.setattr(gather, "_load_kusto_queries", lambda *args, **kwargs: ())
+    def executor(query):
+        return [{"Value": 99}]
+    first = datetime(2026, 5, 21, tzinfo=timezone.utc)
+    gather.gather_program("acme", programs_root=tmp_path, as_of=first, loader=lambda *_: ((), 0),
+                          include_kusto=True, kusto_query_executor=executor)
+    seeded = read_signals("acme", programs_root=tmp_path)
+    assert any(s.source == "kusto_kpi" and s.metadata["result_value"] == "99" for s in seeded)
+    def failed(query):
+        raise RuntimeError("query exploded")
+    gather.gather_program("acme", programs_root=tmp_path, as_of=first + timedelta(days=1), loader=lambda *_: ((), 0),
+                          include_kusto=True, kusto_query_executor=failed)
+    query = load_kpi_queries("acme", programs_root=tmp_path)[0]
+    assert query.last_cycle_succeeded is False
+    section = WorkstreamData(section_id="sample", title="Sample", blurb="", dependency_cascades=(),
+                             items=(), citations=(), review_state=ReviewState.PENDING)
+    tiles = _kpi_tiles_for_section(section, approved_signals=tuple(seeded), workstreams=workstreams,
+                                   configured_queries=(query,))
+    assert not any(tile.value == "99" for tile in tiles)
+
+
 def test_gather_program_proposes_delivery_date_hypotheses_from_open_claims(monkeypatch, tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     monkeypatch.setattr(gather, "PROGRAMS_ROOT", programs_root)

@@ -35,6 +35,8 @@ Architecture decision records, superseded plans, and completed feature specs: `.
 - Every agent session in this repository runs `vertex context refresh status` at start.
 - A Program Context refresh is done only when `vertex context refresh finish` reports complete.
 - **ADO data:** use `ADOClient` (`src/core/ado_client.py`) directly via script or CLI for all work items, area paths, queries, etc. It provides exact OData/REST/WIQL results; do not use WorkIQ's non-deterministic M365 NL search. Use WorkIQ only for M365 data without a direct API path (emails, Teams messages, meeting transcripts).
+- Read ADO only through `ADOClient` or a Vertex command; if a search is delayed or times out, stop and say what is missing.
+- If evidence shows a decision is needed before the next send, draft a warning for Ved at once naming the decision, who must make it and by when; Ved sends it.
 - **CLI:** Typer subcommands, not argparse flags:
   ```
   vertex report --edition acme_weekly --dry-run

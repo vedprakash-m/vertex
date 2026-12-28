@@ -179,6 +179,18 @@ def reset_output_subdir_cache() -> None:
     _reset_output_subdir_cache()
 
 
+@pytest.fixture(autouse=True)
+def isolate_ado_usage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    from src.core import ado_usage
+
+    folder = tmp_path / "ado-usage"
+    monkeypatch.setattr(ado_usage, "_usage_dir", folder)
+    monkeypatch.setattr(ado_usage, "_warned", False)
+    monkeypatch.setattr(ado_usage, "_cleaned", False)
+    monkeypatch.setattr(ado_usage, "_command", None)
+    return folder
+
+
 @pytest.fixture
 def isolated_cli_startup(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (

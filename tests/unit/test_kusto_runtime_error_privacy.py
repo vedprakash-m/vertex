@@ -16,7 +16,7 @@ from src.core import kusto_discovery, kusto_hydration
 from src.core.channel_execution_policy import ChannelExecutionPolicy
 from src.core.channel_registry_store import ChannelRegistryStore
 from src.core.exceptions import QueryError
-from src.core.failure_taxonomy import _PATTERN_TABLE, classify_exception
+from src.core.failure_taxonomy import _PATTERN_TABLE, classify_exception, safe_failure_suffix
 from src.core.gather_run_manifest import resolve_latest_committed_manifest
 from src.core.gather_state_store import load_gather_state
 from src.core.integration_types import ChannelBinding, ChannelConfig, RunContext
@@ -142,14 +142,19 @@ def test_actual_gather_runtime_diagnostics_omit_provider_text(
     report = build_diagnose_report(_PROGRAM, programs_root=runtime.scenario.root)
     assert state is not None and manifest is not None
     assert runtime.calls == []
-    expected_error_count = 3 if phase == "hydration" and error_type is ValueError else 1
+    expected_error_count = 2 if phase == "hydration" and error_type is ValueError else 1
     assert artifacts.integration_error_count == expected_error_count
     assert gather._semantic_gather_exit_code(artifacts) == 2
     provider_diagnostic = artifacts.integration_errors[0]
     diagnostic = artifacts.integration_errors[-1]
     assert (provider_diagnostic.source, provider_diagnostic.stage) == ("kusto", phase)
-    expected_stage = "gather" if expected_error_count > 1 else phase
+    expected_stage = phase
     assert (diagnostic.source, diagnostic.stage) == ("kusto", expected_stage)
+    if expected_error_count > 1:
+        assert [error.message for error in artifacts.integration_errors] == [
+            "Failed to hydrate kusto_query:synthetic-query",
+            f"Kusto query failed{safe_failure_suffix(error)}.",
+        ]
     expected = classify_exception(error if phase == "hydration" else str(error))
     assert diagnostic.retryable is expected.retryable
     assert diagnostic.operator_action and _PROGRAM not in diagnostic.message

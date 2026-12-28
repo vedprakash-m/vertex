@@ -32,6 +32,20 @@ def test_load_ado_items_via_uil_forwards_outcome_sinks(tmp_path: Path) -> None:
     assert outcomes == [outcome]
 
 
+def test_ado_uil_run_context_forwards_force_and_dry_run(tmp_path: Path) -> None:
+    now = datetime(2026, 10, 28, tzinfo=timezone.utc)
+    def run_channel(binding, store, **kwargs):
+        assert kwargs["run_ctx"].force_discovery is True
+        assert kwargs["run_ctx"].dry_run is True
+        return None, None
+    uil_loader_stage.load_ado_items_via_uil(
+        Program(schema_version="2.0", id="demo", name="Demo"), now, since=now,
+        programs_root=tmp_path, binding=SimpleNamespace(), integration_error_sink=[],
+        env_flag_fn=lambda _name: False, run_channel_fn=run_channel,
+        force_discovery=True, dry_run=True,
+    )
+
+
 def test_load_ado_items_via_uil_returns_hydrated_items_and_freshness_items(tmp_path: Path) -> None:
     current_time = datetime(2026, 5, 24, 12, 0, tzinfo=timezone.utc)
     program = Program(

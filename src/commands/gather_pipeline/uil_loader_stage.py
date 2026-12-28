@@ -27,12 +27,14 @@ def load_ado_items_via_uil(
     discovery_result_sink: list[Any] | None = None,
     channel_outcome_sink: list[Any] | None = None,
     deferred_verifications: list[Callable[[], None]] | None = None,
+    force_discovery: bool = False,
+    dry_run: bool = False,
 ) -> tuple[tuple[WorkItem, ...], tuple[WorkItem, ...], int]:
     run_channel_kwargs: dict[str, Any] = {
         "program_id": program.id,
         "since": since,
         "verified_at": as_of,
-        "run_ctx": _build_uil_run_context(env_flag_fn),
+        "run_ctx": _build_uil_run_context(env_flag_fn, force_discovery=force_discovery, dry_run=dry_run),
         "integration_error_sink": integration_error_sink,
     }
     if discovery_result_sink is not None:
@@ -253,9 +255,11 @@ def _build_uil_store(program_id: str, programs_root: Path) -> ChannelRegistrySto
     return ChannelRegistryStore(get_channel_registry_path(program_id, programs_root=programs_root), program_id)
 
 
-def _build_uil_run_context(env_flag_fn: Callable[[str], bool]) -> RunContext:
+def _build_uil_run_context(
+    env_flag_fn: Callable[[str], bool], *, force_discovery: bool = False, dry_run: bool = False,
+) -> RunContext:
     return RunContext(
-        dry_run=False,
-        force_discovery=env_flag_fn("VERTEX_UIL_FORCE_DISCOVERY"),
+        dry_run=dry_run,
+        force_discovery=force_discovery or env_flag_fn("VERTEX_UIL_FORCE_DISCOVERY"),
         accept_shrinkage=env_flag_fn("VERTEX_UIL_ACCEPT_SHRINKAGE"),
     )
